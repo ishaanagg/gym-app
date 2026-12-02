@@ -43,19 +43,22 @@ describe('SettingsView & OnboardingView Backup, Profile, and Cloud Sync Journeys
     await user.click(screen.getByRole('button', { name: /Settings/i }));
     expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument();
 
-    // 1. Debounced auto-save on profile inputs + "Saved" flash badge
+    // 1. Debounced auto-save on personal name + Timer Countdown Sounds preference toggle
     const nameInput = screen.getByLabelText(/Your name/i);
-    const gymInput = screen.getByLabelText(/Building \/ gym name/i);
     await user.clear(nameInput);
     await user.type(nameInput, 'Johnny');
-    await user.clear(gymInput);
-    await user.type(gymInput, 'Apex Tower Gym');
 
     expect(await screen.findByText(/^Saved$/i)).toBeInTheDocument();
     await waitFor(async () => {
       const saved = await storageRepo.initializeAndLoad();
       expect(saved.settings.userName).toBe('Johnny');
-      expect(saved.settings.gymName).toBe('Apex Tower Gym');
+    });
+
+    const soundToggle = screen.getByRole('button', { name: /Toggle timer countdown sounds/i });
+    expect(soundToggle).toHaveTextContent('On');
+    await user.click(soundToggle);
+    await waitFor(() => {
+      expect(soundToggle).toHaveTextContent('Off');
     });
 
     // 2. Share Backup button: downloaded, shared, AbortError (silent), and generic error
@@ -118,7 +121,6 @@ describe('SettingsView & OnboardingView Backup, Profile, and Cloud Sync Journeys
     await user.click(await screen.findByRole('button', { name: /Restore Data/i }));
     expect(await screen.findByText(/Backup restored on this device\./i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Your name/i)).toHaveValue('Restored John');
-    expect(screen.getByLabelText(/Building \/ gym name/i)).toHaveValue('Restored Harbor Gym');
   });
 
   it('connects, backs up, restores, handles errors, and disconnects Google Drive in SettingsView (plus unconfigured fallback)', async () => {

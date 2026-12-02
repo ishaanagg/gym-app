@@ -200,13 +200,79 @@ export function summarizeEquipmentWeights(
   return `${weights[0]}–${weights[weights.length - 1]} ${item.weightUnit} · ${weights.length} settings`;
 }
 
-const PLANE_SHORT_LABEL: Record<MovementPlane, string> = {
-  horizontal_push: 'Chest Push',
-  vertical_push: 'Overhead Push',
-  horizontal_pull: 'Row Pull',
-  vertical_pull: 'Vertical Pull',
-  squat: 'Squat',
-  hinge: 'Hinge',
+/**
+ * Trims parenthetical station subtitles (e.g. "Matrix Multi-Press (Chest / Incline / Shoulder)" -> "Matrix Multi-Press")
+ * so inline workout badges and session rows stay crisp on a single line.
+ */
+export function shortEquipmentName(name?: string): string {
+  if (!name) return 'Mat & Floor Space';
+  const trimmed = name.replace(/\s*\([^)]*\)\s*$/g, '').trim();
+  return trimmed || name;
+}
+
+/**
+ * Summarizes time-of-day workout habits and multi-location / travel gym rhythm from stored timestamps.
+ */
+export function computeTrainingRhythm(
+  sessions: WorkoutSession[],
+  exerciseLogs: { performedAt: string; gymId: string; isTemporaryGym?: boolean }[] = []
+): {
+  peakWindow: string | null;
+  uniqueGymsCount: number;
+  travelSessionsCount: number;
+} {
+  const completed = sessions.filter((s) => Boolean(s.completedAt));
+  const timestamps =
+    completed.length > 0
+      ? completed.map((s) => s.startedAt ?? s.completedAt ?? s.createdAt)
+      : exerciseLogs.map((l) => l.performedAt);
+
+  let peakWindow: string | null = null;
+  if (timestamps.length > 0) {
+    const buckets: Record<'Mornings' | 'Midday' | 'Evenings' | 'Late Night', number> = {
+      Mornings: 0,
+      Midday: 0,
+      Evenings: 0,
+      'Late Night': 0,
+    };
+    for (const iso of timestamps) {
+      const hr = new Date(iso).getHours();
+      if (Number.isNaN(hr)) continue;
+      if (hr >= 5 && hr < 11) buckets.Mornings += 1;
+      else if (hr >= 11 && hr < 16) buckets.Midday += 1;
+      else if (hr >= 16 && hr < 21) buckets.Evenings += 1;
+      else buckets['Late Night'] += 1;
+    }
+    const sorted = Object.entries(buckets).sort((a, b) => b[1] - a[1]);
+    if (sorted[0][1] > 0) {
+      peakWindow = sorted[0][0];
+    }
+  }
+
+  const gymKeys = new Set<string>();
+  for (const s of completed) {
+    gymKeys.add(s.gymId || s.gymName || 'default');
+  }
+  for (const l of exerciseLogs) {
+    if (l.gymId) gymKeys.add(l.gymId);
+  }
+
+  const travelSessionsCount = completed.filter((s) => Boolean(s.isTemporaryGym)).length;
+
+  return {
+    peakWindow,
+    uniqueGymsCount: gymKeys.size,
+    travelSessionsCount,
+  };
+}
+
+const PLANE_COACH_LABEL: Record<MovementPlane, string> = {
+  horizontal_push: 'Chest & Press',
+  vertical_push: 'Shoulders & Press',
+  horizontal_pull: 'Back & Row',
+  vertical_pull: 'Lats & Pull',
+  squat: 'Legs & Squat',
+  hinge: 'Glutes & Hinge',
 };
 
 export const TARGET_AREA_LABELS: Record<TargetArea, string> = {
@@ -225,7 +291,7 @@ const INTENSITY_DESC: Record<SessionIntensity, string> = {
 };
 
 /**
- * Generates a calm, human-readable 1-line explanation of today's session plan.
+ * Generates a calm, coach-voiced 1-line explanation of today's session plan.
  */
 export function describeSessionFocus(
   session: WorkoutSession,
@@ -250,7 +316,7 @@ export function describeSessionFocus(
   for (const pe of strengthBlock.exercises) {
     const plane = resolvePlane(exMap.get(pe.exerciseId));
     if (plane) {
-      const label = PLANE_SHORT_LABEL[plane];
+      const label = PLANE_COACH_LABEL[plane];
       if (!labels.includes(label)) labels.push(label);
     }
   }
@@ -259,6 +325,10 @@ export function describeSessionFocus(
   const recentCount = getRecentCompletedSessions(recentSessions, 2).length;
   const paceSuffix = intensity !== 'medium' ? ` (${intensity})` : '';
 
+  if (session.isTemporaryGym && session.gymName) {
+    return `Tailored for ${session.gymName}${paceSuffix} — ${focusList.toLowerCase()}.`;
+  }
+
   if (recentCount === 0) {
     return `${focusList}${paceSuffix} — balanced full-body baseline.`;
   }
@@ -266,3 +336,4 @@ export function describeSessionFocus(
     recentCount === 1 ? 'workout' : '2 workouts'
   }.`;
 }
+

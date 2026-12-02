@@ -1,5 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeftRight, Luggage, Play, Plus, RefreshCw, RotateCcw } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  ChevronDown,
+  ChevronUp,
+  Luggage,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  SlidersHorizontal,
+} from 'lucide-react';
 import type {
   BlockType,
   Equipment,
@@ -16,6 +26,7 @@ import {
   describeSessionFocus,
   formatRepUnit,
   formatWeightUnit,
+  shortEquipmentName,
   TARGET_AREA_LABELS,
   triggerHaptic,
 } from '../utils/ux';
@@ -85,6 +96,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
     exercise: Exercise;
   } | null>(null);
   const [showAddSheet, setShowAddSheet] = useState(false);
+  const [showTuning, setShowTuning] = useState(false);
 
   const exerciseMap = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
   const equipmentMap = useMemo(() => new Map(equipment.map((e) => [e.id, e])), [equipment]);
@@ -95,8 +107,14 @@ export const TodayView: React.FC<TodayViewProps> = ({
   );
 
   const totalMovements = session.blocks.reduce((sum, b) => sum + b.exercises.length, 0);
+  const estimatedMinutes = session.blocks.reduce((sum, b) => sum + b.estimatedMinutes, 0);
   const isVisitingNonDefault =
     Boolean(activeGym) && Boolean(defaultGym) && activeGym!.id !== defaultGym!.id;
+
+  const isCustomizedTuning = intensity !== 'medium' || targets.length > 0;
+  const intensityLabel = INTENSITIES.find((i) => i.id === intensity)?.label ?? 'Medium';
+  const focusLabel =
+    targets.length === 0 ? 'Balanced' : targets.map((t) => TARGET_AREA_LABELS[t]).join(' + ');
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -178,36 +196,23 @@ export const TodayView: React.FC<TodayViewProps> = ({
         </div>
       )}
 
-      {/* Hero Control Card: Duration + Intensity + Macro Focus + Begin */}
-      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      {/* Calm Above-the-Fold Hero Card: Duration + Progressive Tuning Pill + Begin */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <span className="exercise-meta">
-            {totalMovements} movements · {session.blocks.length} phases
+            {totalMovements} movements · <span className="mono">~{estimatedMinutes} min</span>
           </span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => {
-                triggerHaptic(8);
-                setShowAddSheet(true);
-              }}
-              title="Add an exercise to today's plan"
-            >
-              <Plus size={14} /> Add Move
-            </button>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => {
-                triggerHaptic(8);
-                onRegenerate();
-              }}
-              title="Shuffle workout"
-            >
-              <RefreshCw size={14} /> Shuffle
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => {
+              triggerHaptic(8);
+              onRegenerate();
+            }}
+            title="Shuffle workout"
+          >
+            <RefreshCw size={14} /> Shuffle
+          </button>
         </div>
 
         {/* Duration */}
@@ -230,67 +235,89 @@ export const TodayView: React.FC<TodayViewProps> = ({
           ))}
         </div>
 
-        {/* Intensity */}
-        <div>
-          <div className="section-label" style={{ marginBottom: 6 }}>
-            Intensity
-          </div>
-          <div className="segmented-control cols-3" role="radiogroup" aria-label="Workout intensity">
-            {INTENSITIES.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                role="radio"
-                aria-checked={intensity === item.id}
-                className={`segment-btn ${intensity === item.id ? 'active' : ''}`}
-                style={{ fontSize: '0.84rem' }}
-                onClick={() => {
-                  triggerHaptic(8);
-                  onChangeIntensity(item.id);
-                }}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </div>
+        {/* Progressive-Disclosure Tuning Pill */}
+        <button
+          type="button"
+          className={`tuning-pill ${isCustomizedTuning ? 'customized' : ''}`}
+          aria-expanded={showTuning}
+          aria-label="Tune intensity and focus areas"
+          onClick={() => {
+            triggerHaptic(6);
+            setShowTuning((prev) => !prev);
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+            <SlidersHorizontal size={14} />
+            <span>
+              {intensityLabel} · {focusLabel}
+            </span>
+          </span>
+          {showTuning ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+        </button>
 
-        {/* Macro Muscle Focus */}
-        <div>
-          <div className="section-label" style={{ marginBottom: 6 }}>
-            Focus Areas
-          </div>
-          <div className="focus-pills" role="group" aria-label="Target muscle groups">
-            <button
-              type="button"
-              className={`focus-pill ${targets.length === 0 ? 'active' : ''}`}
-              aria-pressed={targets.length === 0}
-              onClick={() => {
-                triggerHaptic(8);
-                onClearTargets();
-              }}
-            >
-              Balanced
-            </button>
-            {TARGET_OPTIONS.map((area) => {
-              const selected = targets.includes(area);
-              return (
+        {showTuning && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 2 }}>
+            <div>
+              <div className="section-label" style={{ marginBottom: 6 }}>
+                Intensity
+              </div>
+              <div className="segmented-control cols-3" role="radiogroup" aria-label="Workout intensity">
+                {INTENSITIES.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={intensity === item.id}
+                    className={`segment-btn ${intensity === item.id ? 'active' : ''}`}
+                    style={{ fontSize: '0.84rem' }}
+                    onClick={() => {
+                      triggerHaptic(8);
+                      onChangeIntensity(item.id);
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="section-label" style={{ marginBottom: 6 }}>
+                Focus Areas
+              </div>
+              <div className="focus-pills" role="group" aria-label="Target muscle groups">
                 <button
-                  key={area}
                   type="button"
-                  className={`focus-pill ${selected ? 'active' : ''}`}
-                  aria-pressed={selected}
+                  className={`focus-pill ${targets.length === 0 ? 'active' : ''}`}
+                  aria-pressed={targets.length === 0}
                   onClick={() => {
                     triggerHaptic(8);
-                    onToggleTarget(area);
+                    onClearTargets();
                   }}
                 >
-                  {TARGET_AREA_LABELS[area]}
+                  Balanced
                 </button>
-              );
-            })}
+                {TARGET_OPTIONS.map((area) => {
+                  const selected = targets.includes(area);
+                  return (
+                    <button
+                      key={area}
+                      type="button"
+                      className={`focus-pill ${selected ? 'active' : ''}`}
+                      aria-pressed={selected}
+                      onClick={() => {
+                        triggerHaptic(8);
+                        onToggleTarget(area);
+                      }}
+                    >
+                      {TARGET_AREA_LABELS[area]}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
-        </div>
+        )}
 
         <button
           type="button"
@@ -340,7 +367,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                         )}
                       </div>
                       <div className="exercise-meta">
-                        {eq?.name ?? 'Mat & Floor Space'} ·{' '}
+                        {shortEquipmentName(eq?.name)} ·{' '}
                         <span className="mono">
                           {ex.isTimed
                             ? `${Math.round(
@@ -372,6 +399,17 @@ export const TodayView: React.FC<TodayViewProps> = ({
             </div>
           </div>
         ))}
+
+        <button
+          type="button"
+          className="flow-footer-btn"
+          onClick={() => {
+            triggerHaptic(8);
+            setShowAddSheet(true);
+          }}
+        >
+          <Plus size={15} /> Add Move
+        </button>
       </section>
 
       {swapTarget && (

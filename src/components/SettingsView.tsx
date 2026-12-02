@@ -1,9 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Cloud, CloudOff, Download, RotateCcw, Share2, Upload, User } from 'lucide-react';
+import {
+  Check,
+  Cloud,
+  CloudOff,
+  Download,
+  RotateCcw,
+  Share2,
+  Upload,
+  User,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { storageRepo } from '../db/storage';
 import { shareOrDownloadBackup } from '../sync/backupProvider';
 import { googleDriveBackup } from '../sync/googleDrive';
 import type { AppSettings, GymExportData } from '../types/gym';
+import { triggerHaptic } from '../utils/ux';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -34,7 +46,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onDataRestored,
 }) => {
   const [userName, setUserName] = useState(settings.userName);
-  const [gymName, setGymName] = useState(settings.gymName);
   const [savedFlash, setSavedFlash] = useState(false);
 
   const [driveConnected, setDriveConnected] = useState(googleDriveBackup.isConnected());
@@ -48,6 +59,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const flashTimerRef = useRef<number | null>(null);
 
   const driveConfigured = googleDriveBackup.isConfigured();
+  const soundEnabled = settings.soundEnabled !== false;
 
   useEffect(() => {
     return () => {
@@ -56,18 +68,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     };
   }, []);
 
-  const scheduleAutoSave = (nextName: string, nextGym: string) => {
+  const scheduleAutoSave = (nextName: string) => {
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
       void onSaveSettings({
         ...settings,
         userName: nextName.trim(),
-        gymName: nextGym.trim() || 'My Building Gym',
       });
       setSavedFlash(true);
       if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
       flashTimerRef.current = window.setTimeout(() => setSavedFlash(false), 1600);
     }, 350);
+  };
+
+  const toggleSound = async () => {
+    triggerHaptic(8);
+    await onSaveSettings({
+      ...settings,
+      userName: userName.trim(),
+      soundEnabled: !soundEnabled,
+    });
   };
 
   const runDrive = async (action: () => Promise<void>) => {
@@ -90,7 +110,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       await onSaveSettings({
         ...settings,
         userName: userName.trim(),
-        gymName: gymName.trim() || 'My Building Gym',
         driveBackupEnabled: true,
         lastCloudBackupAt: last ?? settings.lastCloudBackupAt,
       });
@@ -107,7 +126,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       await onSaveSettings({
         ...settings,
         userName: userName.trim(),
-        gymName: gymName.trim() || 'My Building Gym',
         driveBackupEnabled: true,
         lastCloudBackupAt: savedAt,
       });
@@ -135,7 +153,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       await onDataRestored();
       if (pendingRestore.data.settings) {
         setUserName(pendingRestore.data.settings.userName);
-        setGymName(pendingRestore.data.settings.gymName);
       }
       const msg: Status = { kind: 'ok', text: 'Backup restored on this device.' };
       if (isDrive) setDriveStatus(msg);
@@ -207,11 +224,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <p className="page-subtitle">Stored privately on your phone unless you choose to back up.</p>
       </div>
 
-      {/* Auto-Saving Profile */}
-      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {/* Auto-Saving Personal Profile & Preferences */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <span className="section-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <User size={14} /> Profile
+            <User size={14} /> Profile &amp; Preferences
           </span>
           {savedFlash && (
             <span className="badge badge-emerald">
@@ -231,7 +248,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             onChange={(e) => {
               const next = e.target.value;
               setUserName(next);
-              scheduleAutoSave(next, gymName);
+              scheduleAutoSave(next);
             }}
             placeholder="e.g., John"
             maxLength={40}
@@ -239,22 +256,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           />
         </div>
 
-        <div>
-          <label htmlFor="settings-gym-name" className="section-label" style={{ display: 'block', marginBottom: 6 }}>
-            Building / gym name
-          </label>
-          <input
-            id="settings-gym-name"
-            className="input-field"
-            value={gymName}
-            onChange={(e) => {
-              const next = e.target.value;
-              setGymName(next);
-              scheduleAutoSave(userName, next);
-            }}
-            placeholder="e.g., The Arden Fitness Room"
-            maxLength={50}
-          />
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            paddingTop: 12,
+            borderTop: '1px solid var(--border-hairline)',
+          }}
+        >
+          <div>
+            <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>Timer Countdown Sounds</div>
+            <div className="exercise-meta">Soft 3-2-1 ticks &amp; completion chime</div>
+          </div>
+          <button
+            type="button"
+            className={`availability-pill ${soundEnabled ? 'on' : 'off'}`}
+            onClick={() => void toggleSound()}
+            aria-label="Toggle timer countdown sounds"
+          >
+            {soundEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+            {soundEnabled ? 'On' : 'Off'}
+          </button>
         </div>
       </div>
 
@@ -279,7 +303,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         ) : (
           <>
             <p className="page-subtitle" style={{ marginBottom: 12 }}>
-              Saves your machines, workouts, and settings to a hidden app folder in your Google
+              Saves your gyms, machines, workouts, and settings to a hidden app folder in your Google
               Drive. Kinetic cannot access any other Drive files.
             </p>
             <div className="exercise-meta" style={{ marginBottom: 12 }}>
@@ -345,7 +369,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="sheet-handle" />
             <h2 style={{ margin: 0, fontSize: '1.12rem' }}>Restore Backup?</h2>
             <p className="page-subtitle">
-              This will replace all machines, workout history, and settings on this device with your{' '}
+              This will replace all gyms, machines, workout history, and settings on this device with your{' '}
               <strong>{pendingRestore.sourceLabel}</strong>.
             </p>
             <div style={{ display: 'flex', gap: 10 }}>

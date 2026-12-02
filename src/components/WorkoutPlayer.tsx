@@ -4,6 +4,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Luggage,
   Pause,
   Play,
   Plus,
@@ -31,6 +32,7 @@ import {
   formatImplementHint,
   formatRepUnit,
   formatWeightUnit,
+  shortEquipmentName,
   triggerHaptic,
   useWakeLock,
 } from '../utils/ux';
@@ -642,7 +644,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
       0
     );
 
-    const levelUps: { name: string; nextLabel: string }[] = [];
+    const levelUps: { name: string; nextLabel: string; movedUp: boolean }[] = [];
     for (const st of steps) {
       if (st.blockType !== 'strength') continue;
       const ex = exerciseMap.get(st.planned.exerciseId);
@@ -654,14 +656,24 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
       const repUnit = formatRepUnit(ex);
       const repSuffix = repUnit === 'reps' ? '' : ` ${repUnit}`;
       const updatedEntry = computeUpdatedProgress(st.planned, st.planned.effort ?? 'just_right');
-      const next = getNextTarget(ex, eq, progress[ex.id] ?? updatedEntry);
+      const refEntry = progress[ex.id] ?? updatedEntry;
+      const next = getNextTarget(ex, eq, refEntry);
       if (next.weight > 0) {
         levelUps.push({
           name: ex.name,
           nextLabel: `${next.weight} ${unit} × ${next.reps}${repSuffix}`,
+          movedUp: refEntry.currentWeight > 0 && next.weight > refEntry.currentWeight,
         });
       }
     }
+
+    const weightJumpCount = levelUps.filter((l) => l.movedUp).length;
+    const refCompletedMs = new Date(session.completedAt ?? session.createdAt).getTime();
+    const sevenDaysAgo = refCompletedMs - 7 * 24 * 60 * 60 * 1000;
+    const weekSessionCount = recentSessions.filter((s) => {
+      const t = new Date(s.completedAt ?? s.createdAt).getTime();
+      return Boolean(s.completedAt) && t >= sevenDaysAgo;
+    }).length;
 
     return (
       <div className="player-completed">
@@ -682,10 +694,39 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
             <Trophy size={28} />
           </div>
           <h1 className="page-title">Session Complete</h1>
-          <p className="page-subtitle" style={{ marginBottom: 22 }}>
+          <p className="page-subtitle" style={{ marginBottom: 14 }}>
             <span className="mono">{totalSets}</span> sets completed across{' '}
             <span className="mono">{steps.length}</span> movements.
           </p>
+
+          {/* Earned Milestone Callouts */}
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'center',
+              flexWrap: 'wrap',
+              gap: 6,
+              marginBottom: 22,
+            }}
+          >
+            {session.isTemporaryGym && session.gymName && (
+              <span className="badge badge-amber">
+                <Luggage size={11} /> Travel workout banked at {session.gymName}
+              </span>
+            )}
+            {weightJumpCount > 0 && (
+              <span className="badge badge-emerald">
+                <TrendingUp size={11} /> {weightJumpCount}{' '}
+                {weightJumpCount === 1 ? 'lift' : 'lifts'} moving up next time
+              </span>
+            )}
+            {weekSessionCount >= 2 && (
+              <span className="badge badge-slate">
+                <Check size={11} /> {weekSessionCount} sessions in 7 days
+              </span>
+            )}
+          </div>
+
           <button type="button" className="btn btn-primary" onClick={onExit}>
             Done
           </button>
@@ -778,7 +819,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
       <div ref={guideCardRef} className="card player-guide-card">
         <div style={{ flexShrink: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-            <span className="badge badge-slate">{currentEquipment?.name ?? 'Mat & Floor Space'}</span>
+            <span className="badge badge-slate">{shortEquipmentName(currentEquipment?.name)}</span>
             {implementHint && <span className="badge badge-emerald">{implementHint}</span>}
             {currentStep.planned.isFirstTime && currentStep.blockType === 'strength' && (
               <span className="badge badge-amber">Start comfortable — we&apos;ll tune from here</span>

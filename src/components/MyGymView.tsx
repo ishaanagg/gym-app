@@ -44,6 +44,7 @@ interface MyGymViewProps {
   exercises: Exercise[];
   onSelectGym: (gymId: string) => Promise<void>;
   onSetDefaultGym: (gymId: string) => Promise<void>;
+  onRenameGym?: (gymId: string, nextName: string) => Promise<void>;
   onCreateGym: (opts: {
     name: string;
     isTemporary: boolean;
@@ -139,6 +140,7 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
   exercises,
   onSelectGym,
   onSetDefaultGym,
+  onRenameGym,
   onCreateGym,
   onPromoteTemporaryGym,
   onDeleteGym,
@@ -169,6 +171,8 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
   const [newGymTemplate, setNewGymTemplate] = useState<GymTemplateId>('hotel');
   const [newGymMakeDefault, setNewGymMakeDefault] = useState(false);
   const [confirmDeleteGym, setConfirmDeleteGym] = useState(false);
+  const [renamingGym, setRenamingGym] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
 
   useBackGuard(Boolean(editing), () => setEditing(null), { priority: 'modal' });
   useBackGuard(Boolean(addingExerciseFor), () => setAddingExerciseFor(null), {
@@ -370,12 +374,70 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
-        <div>
+        <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
             {isDefaultActive && <span className="badge badge-emerald">Default Gym</span>}
             {activeGym.isTemporary && <span className="badge badge-amber">Temporary / Hotel Visit</span>}
           </div>
-          <h1 className="page-title">{activeGym.name}</h1>
+
+          {renamingGym && onRenameGym ? (
+            <form
+              style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const cleaned = renameDraft.trim();
+                if (cleaned) {
+                  await onRenameGym(activeGym.id, cleaned);
+                }
+                setRenamingGym(false);
+              }}
+            >
+              <input
+                aria-label="Gym name"
+                className="input-field"
+                style={{ minHeight: 38, padding: '6px 10px' }}
+                value={renameDraft}
+                onChange={(e) => setRenameDraft(e.target.value)}
+                autoFocus
+              />
+              <button
+                type="submit"
+                className="btn btn-secondary"
+                style={{ minHeight: 38, padding: '6px 12px', fontSize: '0.82rem' }}
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setRenamingGym(false)}
+              >
+                Cancel
+              </button>
+            </form>
+          ) : (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <h1 className="page-title" style={{ marginBottom: 2 }}>
+                {activeGym.name}
+              </h1>
+              {onRenameGym && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 32, height: 32 }}
+                  aria-label="Rename gym"
+                  title="Rename gym"
+                  onClick={() => {
+                    setRenameDraft(activeGym.name);
+                    setRenamingGym(true);
+                  }}
+                >
+                  <Edit3 size={14} />
+                </button>
+              )}
+            </div>
+          )}
+
           <p className="page-subtitle">
             Tap any station to adjust weights or seat notes — toggle off if busy or out of order.
           </p>

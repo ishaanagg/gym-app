@@ -257,6 +257,54 @@ describe('ux helpers', () => {
         weightOptions: [],
       })
     ).toBe('Duration-based');
+
+    const { computeTrainingRhythm, shortEquipmentName } = await import('./ux');
+    expect(shortEquipmentName('Matrix Multi-Press (Chest / Incline / Shoulder)')).toBe(
+      'Matrix Multi-Press'
+    );
+    expect(shortEquipmentName()).toBe('Mat & Floor Space');
+
+    const morningLocal = new Date(2026, 11, 2, 7, 30, 0).toISOString();
+    const eveningLocal = new Date(2026, 11, 1, 18, 0, 0).toISOString();
+    const morningLocal2 = new Date(2026, 10, 30, 8, 15, 0).toISOString();
+    const rhythm = computeTrainingRhythm([
+      {
+        id: 's1',
+        gymId: 'building-gym',
+        status: 'completed',
+        createdAt: morningLocal,
+        startedAt: morningLocal,
+        completedAt: morningLocal,
+        durationMin: 30,
+        blocks: [],
+      },
+      {
+        id: 's2',
+        gymId: 'hotel-1',
+        isTemporaryGym: true,
+        status: 'completed',
+        createdAt: morningLocal2,
+        startedAt: morningLocal2,
+        completedAt: morningLocal2,
+        durationMin: 20,
+        blocks: [],
+      },
+      {
+        id: 's3',
+        gymId: 'building-gym',
+        status: 'completed',
+        createdAt: eveningLocal,
+        startedAt: eveningLocal,
+        completedAt: eveningLocal,
+        durationMin: 30,
+        blocks: [],
+      },
+    ]);
+    expect(rhythm).toEqual({
+      peakWindow: 'Mornings',
+      uniqueGymsCount: 2,
+      travelSessionsCount: 1,
+    });
   });
 });
 

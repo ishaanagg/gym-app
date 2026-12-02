@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BarChart3, Dumbbell, Flame, Settings as SettingsIcon } from 'lucide-react';
+import {
+  BarChart3,
+  Check,
+  ChevronDown,
+  Dumbbell,
+  Flame,
+  Luggage,
+  Settings as SettingsIcon,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import { MyGymView } from './components/MyGymView';
 import { OnboardingView } from './components/OnboardingView';
 import { ProgressView } from './components/ProgressView';
@@ -28,6 +38,7 @@ import type {
   BlockType,
   Equipment,
   Exercise,
+  ExerciseLogEntry,
   ExerciseProgress,
   GymProfile,
   GymTemplateId,
@@ -66,11 +77,13 @@ export function App() {
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [sessions, setSessions] = useState<WorkoutSession[]>([]);
   const [progress, setProgress] = useState<Record<string, ExerciseProgress>>({});
+  const [exerciseLogs, setExerciseLogs] = useState<ExerciseLogEntry[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
 
   const [plannedSession, setPlannedSession] = useState<WorkoutSession | null>(null);
   const [inProgressSession, setInProgressSession] = useState<WorkoutSession | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [showGymSwitcher, setShowGymSwitcher] = useState(false);
 
   const defaultGymId = settings.defaultGymId ?? DEFAULT_GYM_ID;
   const activeGymId = settings.activeGymId ?? defaultGymId;
@@ -119,8 +132,11 @@ export function App() {
       setExercises(data.exercises);
       setSessions(data.sessions);
       setProgress(data.progress);
+      setExerciseLogs(data.exerciseLogs);
+      setSettings(
+        alreadyActive ? { ...data.settings, onboardingCompleted: true } : data.settings
+      );
       setInProgressSession(data.activeSession);
-      setSettings({ ...data.settings, onboardingCompleted: alreadyActive });
       setPlannedSession(
         generateWorkoutSession(
           30,
@@ -139,7 +155,6 @@ export function App() {
           }
         )
       );
-      setLoading(false);
     },
     []
   );
@@ -150,12 +165,20 @@ export function App() {
   }, [applyLoadedState]);
 
   useEffect(() => {
-    let active = true;
-    storageRepo.initializeAndLoad().then((data) => {
-      if (active) applyLoadedState(data);
-    });
+    let mounted = true;
+    storageRepo
+      .initializeAndLoad()
+      .then((data) => {
+        if (!mounted) return;
+        applyLoadedState(data);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (mounted) setLoading(false);
+      });
+
     return () => {
-      active = false;
+      mounted = false;
     };
   }, [applyLoadedState]);
 
@@ -163,18 +186,20 @@ export function App() {
     nextDuration: SessionDuration,
     nextTargets: TargetArea[],
     nextIntensity: SessionIntensity,
-    eqAll = equipment,
-    exAll = exercises,
-    targetGym: GymProfile = activeGym
+    allEq = equipment,
+    allEx = exercises,
+    targetGym: GymProfile = activeGym,
+    sess = sessions,
+    prog = progress
   ) => {
-    const { gymEq, gymEx } = scopeCatalogToGym(targetGym.id, eqAll, exAll);
+    const { gymEq, gymEx } = scopeCatalogToGym(targetGym.id, allEq, allEx);
     setPlannedSession(
       generateWorkoutSession(
         nextDuration,
         gymEq,
         gymEx,
-        sessions,
-        progress,
+        sess,
+        prog,
         Math.random,
         () => new Date(),
         {
@@ -371,6 +396,7 @@ export function App() {
     const nextSessions = [finalized, ...sessions];
     setSessions(nextSessions);
     setProgress(updatedProgress);
+    setExerciseLogs((prev) => [...sessionLogs, ...prev]);
     setInProgressSession(null);
     setPlannedSession(finalized);
 
@@ -394,6 +420,22 @@ export function App() {
     }
     setSettings(next);
     await storageRepo.saveSettings(next);
+  };
+
+  const handleRenameGym = async (gymId: string, nextName: string) => {
+    const targetGym = gyms.find((g) => g.id === gymId);
+    const cleaned = nextName.trim();
+    if (!targetGym || !cleaned) return;
+    const renamed: GymProfile = { ...targetGym, name: cleaned };
+    await storageRepo.saveGym(renamed);
+    setGyms((prev) => prev.map((g) => (g.id === gymId ? renamed : g)));
+
+    if (gymId === activeGym.id) {
+      const nextSettings: AppSettings = { ...settings, gymName: cleaned };
+      setSettings(nextSettings);
+      await storageRepo.saveSettings(nextSettings);
+      rebuildPlan(duration, targets, intensity, equipment, exercises, renamed);
+    }
   };
 
   const handleSelectGym = async (gymId: string) => {
@@ -572,6 +614,7 @@ export function App() {
   const showOnboarding = !loading && !settings.onboardingCompleted;
   const hideChrome = isPlaying || showOnboarding;
 
+  useBackGuard(showGymSwitcher, () => setShowGymSwitcher(false), { priority: 'modal' });
   useBackGuard(
     !loading && !showOnboarding && !isPlaying && activeTab !== 'today',
     () => switchTab('today'),
@@ -595,11 +638,17 @@ export function App() {
               <button
                 type="button"
                 className="brand-sub-btn"
-                onClick={() => switchTab('gym')}
+                onClick={() => {
+                  triggerHaptic(6);
+                  setShowGymSwitcher(true);
+                }}
                 title="Switch or customize your gym"
               >
-                {activeGym.name}
-                {activeGym.isTemporary ? ' (Temp)' : ''} ›
+                <span>
+                  {activeGym.name}
+                  {activeGym.isTemporary ? ' (Temp)' : ''}
+                </span>
+                <ChevronDown size={12} />
               </button>
             </div>
           </div>
@@ -677,6 +726,8 @@ export function App() {
             progress={progress}
             exercises={exercises}
             equipment={equipment}
+            activeGym={activeGym}
+            exerciseLogs={exerciseLogs}
           />
         ) : activeTab === 'settings' ? (
           <SettingsView
@@ -693,6 +744,7 @@ export function App() {
             exercises={activeExercises}
             onSelectGym={handleSelectGym}
             onSetDefaultGym={handleSetDefaultGym}
+            onRenameGym={handleRenameGym}
             onCreateGym={handleCreateGym}
             onPromoteTemporaryGym={handlePromoteTemporaryGym}
             onDeleteGym={handleDeleteGym}
@@ -702,6 +754,106 @@ export function App() {
           />
         )}
       </main>
+
+      {/* AirPods-Style Header Location Quick-Switcher Sheet */}
+      {showGymSwitcher && !hideChrome && (
+        <div className="modal-backdrop" onClick={() => setShowGymSwitcher(false)}>
+          <div
+            className="modal-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Switch Gym Location"
+            onClick={(e) => e.stopPropagation()}
+            style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+          >
+            <div className="sheet-handle" />
+            <div className="card-header" style={{ marginBottom: 0 }}>
+              <div>
+                <span className="section-label">Active Location</span>
+                <h2 style={{ margin: '4px 0 0 0', fontSize: '1.08rem' }}>Switch Gym</h2>
+              </div>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setShowGymSwitcher(false)}
+                aria-label="Close location switcher"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {gyms.map((g) => {
+                const selected = g.id === activeGym.id;
+                const isDef = g.id === defaultGym.id;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={async () => {
+                      triggerHaptic(8);
+                      await handleSelectGym(g.id);
+                      setShowGymSwitcher(false);
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      padding: '12px 14px',
+                      borderRadius: 'var(--radius-md)',
+                      border: selected
+                        ? '1px solid rgba(16, 185, 129, 0.5)'
+                        : '1px solid var(--border-hairline)',
+                      background: selected ? 'var(--accent-emerald-soft)' : 'var(--bg-base)',
+                      color: 'var(--text-primary)',
+                      fontFamily: 'var(--font-sans)',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span style={{ fontWeight: 700, fontSize: '0.92rem' }}>{g.name}</span>
+                      {isDef && <span className="badge badge-emerald">Default</span>}
+                      {g.isTemporary && <span className="badge badge-amber">Hotel / Temp</span>}
+                    </div>
+                    {selected && <Check size={16} color="var(--accent-emerald-bright)" />}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={async () => {
+                  setShowGymSwitcher(false);
+                  await handleCreateGym({
+                    name: 'Hotel Gym',
+                    isTemporary: true,
+                    template: 'hotel',
+                    makeDefault: false,
+                  });
+                }}
+              >
+                <Luggage size={16} /> Quick-Start Hotel Gym Visit
+              </button>
+              <button
+                type="button"
+                className="btn-ghost"
+                style={{ justifyContent: 'center' }}
+                onClick={() => {
+                  setShowGymSwitcher(false);
+                  switchTab('gym');
+                }}
+              >
+                <SlidersHorizontal size={14} /> Customize Equipment &amp; Gyms
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {!hideChrome && (
         <nav className="bottom-nav" aria-label="Main navigation">

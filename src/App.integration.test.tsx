@@ -53,8 +53,9 @@ describe('Kinetic End-to-End User Journeys', () => {
 
     expect(await screen.findByRole('heading', { name: /Ready, John\?/i })).toBeInTheDocument();
 
-    // Choose 20m duration + Arms focus
+    // Choose 20m duration + expand Tune pill -> Arms focus
     await user.click(screen.getByRole('radio', { name: /20/i }));
+    await user.click(screen.getByRole('button', { name: /Tune intensity and focus areas/i }));
     await user.click(screen.getByRole('button', { name: 'Arms' }));
     await user.click(screen.getByRole('button', { name: /Begin 20-Min Session/i }));
 
@@ -135,7 +136,8 @@ describe('Kinetic End-to-End User Journeys', () => {
 
     // 2. Run a Light Chest session (prescribes 75 lbs instead of 90 lbs) and verify 90 lbs is protected!
     await user.click(screen.getByRole('button', { name: /Today/i }));
-    await user.click(await screen.findByRole('radio', { name: /Light/i }));
+    await user.click(await screen.findByRole('button', { name: /Tune intensity and focus areas/i }));
+    await user.click(screen.getByRole('radio', { name: /Light/i }));
     await user.click(screen.getByRole('button', { name: 'Chest' }));
     await user.click(screen.getByRole('button', { name: /Begin 30-Min Session/i }));
 
@@ -326,9 +328,10 @@ describe('Kinetic End-to-End User Journeys', () => {
     expect(await screen.findByRole('heading', { name: 'Marriott Hotel Gym' })).toBeInTheDocument();
     expect(screen.getByText(/Temporary \/ Hotel Visit/i)).toBeInTheDocument();
 
-    // 2. Return to Today -> verify Visiting pill and 1-tap "Back to The Arden" while Default stays The Arden
+    // 2. Return to Today -> verify Visiting pill, coach-voiced hotel subtitle, and 1-tap "Back to The Arden"
     await user.click(screen.getByRole('button', { name: /Today/i }));
     expect(await screen.findByRole('button', { name: /Back to The Arden/i })).toBeInTheDocument();
+    expect(screen.getByText(/Tailored for Marriott Hotel Gym/i)).toBeInTheDocument();
     expect(
       screen.getByText(
         (_, el) => el?.tagName === 'SPAN' && /Visiting:\s*Marriott Hotel Gym/i.test(el.textContent ?? '')
@@ -347,9 +350,12 @@ describe('Kinetic End-to-End User Journeys', () => {
     await user.click(await screen.findByRole('button', { name: /Complete Set 2/i }));
     await user.click(await screen.findByRole('button', { name: /Just Right/i }));
 
-    // End & Save Completed Sets
+    // End & Save Completed Sets -> verify earned Travel workout milestone badge on Session Complete!
     await user.click(screen.getByRole('button', { name: /^Pause$/i }));
     await user.click(screen.getByRole('button', { name: /End & Save Completed Sets/i }));
+    expect(
+      await screen.findByText(/Travel workout banked at Marriott Hotel Gym/i)
+    ).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: /^Done$/i }));
 
     // Verify WorkoutSession, PlannedExercise, PlannedSet, ExerciseProgress, and ExerciseLogEntry
@@ -412,9 +418,11 @@ describe('Kinetic End-to-End User Journeys', () => {
       expect(exported.exerciseLogs?.some((l) => l.gymName === 'Marriott Hotel Gym')).toBe(true);
     });
 
-    // 6. Verify Momentum tab still displays "Marriott Hotel Gym (Temp)" and workout local time
+    // 6. Verify Momentum tab displays "Marriott Hotel Gym (Temp)", "1 travel workout", and "Usual window:"
     await user.click(screen.getByRole('button', { name: /Momentum/i }));
     expect(await screen.findByText(/Marriott Hotel Gym \(Temp\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/1 travel workout/i)).toBeInTheDocument();
+    expect(screen.getByText(/Usual window:/i)).toBeInTheDocument();
   });
 });
 

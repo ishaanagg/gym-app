@@ -1,14 +1,23 @@
-import React, { useMemo } from 'react';
-import { Calendar, Check, TrendingUp } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Building2, Calendar, Check, Clock, Luggage, TrendingUp } from 'lucide-react';
 import { getNextTarget } from '../engine/workoutGenerator';
-import type { Equipment, Exercise, ExerciseProgress, WorkoutSession } from '../types/gym';
-import { formatRepUnit, formatWeightUnit } from '../utils/ux';
+import type {
+  Equipment,
+  Exercise,
+  ExerciseLogEntry,
+  ExerciseProgress,
+  GymProfile,
+  WorkoutSession,
+} from '../types/gym';
+import { computeTrainingRhythm, formatRepUnit, formatWeightUnit } from '../utils/ux';
 
 interface ProgressViewProps {
   sessions: WorkoutSession[];
   progress: Record<string, ExerciseProgress>;
   exercises: Exercise[];
   equipment: Equipment[];
+  activeGym?: GymProfile;
+  exerciseLogs?: ExerciseLogEntry[];
 }
 
 function getLast7Days(completedSessions: WorkoutSession[]) {
@@ -38,7 +47,11 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   progress,
   exercises,
   equipment,
+  activeGym,
+  exerciseLogs = [],
 }) => {
+  const [gymFilter, setGymFilter] = useState<'active' | 'all'>('all');
+
   const completedSessions = useMemo(
     () => sessions.filter((s) => Boolean(s.completedAt)),
     [sessions]
@@ -53,7 +66,12 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
   const weekDays = useMemo(() => getLast7Days(completedSessions), [completedSessions]);
 
-  const trackedExercises = useMemo(
+  const rhythm = useMemo(
+    () => computeTrainingRhythm(completedSessions, exerciseLogs),
+    [completedSessions, exerciseLogs]
+  );
+
+  const allTrackedExercises = useMemo(
     () =>
       Object.values(progress)
         .filter((entry) => {
@@ -64,6 +82,23 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     [progress, exerciseMap]
   );
 
+  const hasMultiGymProgress = useMemo(() => {
+    const gymIds = new Set(
+      allTrackedExercises.map((e) => e.lastGymId).filter((id): id is string => Boolean(id))
+    );
+    return gymIds.size > 1;
+  }, [allTrackedExercises]);
+
+  const trackedExercises = useMemo(() => {
+    if (gymFilter === 'all' || !activeGym) return allTrackedExercises;
+    return allTrackedExercises.filter((entry) => {
+      if (entry.lastGymId) return entry.lastGymId === activeGym.id;
+      const ex = exerciseMap.get(entry.exerciseId);
+      const eq = ex ? equipmentMap.get(ex.equipmentId) : undefined;
+      return !eq || eq.gymId === activeGym.id;
+    });
+  }, [allTrackedExercises, gymFilter, activeGym, exerciseMap, equipmentMap]);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div>
@@ -73,7 +108,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         </p>
       </div>
 
-      {/* 7-Day Rhythm + Human Stats */}
+      {/* 7-Day Rhythm + Human Stats + Time/Location Rhythm */}
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div className="week-strip" aria-label="Last 7 days">
           {weekDays.map((d) => (
@@ -116,19 +151,72 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Time-of-Day & Travel Location Insights */}
+        {(rhythm.peakWindow || rhythm.uniqueGymsCount > 1 || rhythm.travelSessionsCount > 0) && (
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 6,
+              paddingTop: 12,
+              borderTop: '1px solid var(--border-hairline)',
+            }}
+          >
+            {rhythm.peakWindow && (
+              <span className="badge badge-slate">
+                <Clock size={11} /> Usual window: {rhythm.peakWindow}
+              </span>
+            )}
+            {rhythm.uniqueGymsCount > 1 && (
+              <span className="badge badge-emerald">
+                <Building2 size={11} /> {rhythm.uniqueGymsCount} gyms trained
+              </span>
+            )}
+            {rhythm.travelSessionsCount > 0 && (
+              <span className="badge badge-amber">
+                <Luggage size={11} /> {rhythm.travelSessionsCount}{' '}
+                {rhythm.travelSessionsCount === 1 ? 'travel workout' : 'travel workouts'}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Strength Trajectory */}
+      {/* Strength Trajectory (With Optional Active-Gym Scope Filter) */}
       <div className="card">
-        <div className="card-header">
+        <div className="card-header" style={{ flexWrap: 'wrap' }}>
           <span className="section-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <TrendingUp size={14} /> Strength Progression
           </span>
+
+          {hasMultiGymProgress && activeGym && (
+            <div className="focus-pills" role="group" aria-label="Filter progression by gym">
+              <button
+                type="button"
+                className={`focus-pill ${gymFilter === 'all' ? 'active' : ''}`}
+                style={{ minHeight: 28, padding: '3px 10px', fontSize: '0.73rem' }}
+                onClick={() => setGymFilter('all')}
+              >
+                All Gyms
+              </button>
+              <button
+                type="button"
+                className={`focus-pill ${gymFilter === 'active' ? 'active' : ''}`}
+                style={{ minHeight: 28, padding: '3px 10px', fontSize: '0.73rem' }}
+                onClick={() => setGymFilter('active')}
+              >
+                {activeGym.name}
+              </button>
+            </div>
+          )}
         </div>
 
         {trackedExercises.length === 0 ? (
           <p className="page-subtitle">
-            Finish your first workout to establish baselines and next-session targets.
+            {gymFilter === 'active' && allTrackedExercises.length > 0
+              ? `No lifts logged at ${activeGym?.name ?? 'this gym'} yet — switch to All Gyms to view other locations.`
+              : 'Finish your first workout to establish baselines and next-session targets.'}
           </p>
         ) : (
           <div>

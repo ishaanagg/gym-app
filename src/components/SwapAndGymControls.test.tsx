@@ -30,7 +30,8 @@ describe('SwapModal, MyGymView Advanced Controls, TodayView Actions, and Full Wo
     const { unmount } = render(<App />);
     await screen.findByRole('heading', { name: /Ready, John\?/i });
 
-    // 1. Toggle target pill, Balanced reset, Intensity Hard, and Shuffle
+    // 1. Expand Tune pill -> toggle target pill, Balanced reset, Intensity Hard, and Shuffle
+    await user.click(screen.getByRole('button', { name: /Tune intensity and focus areas/i }));
     await user.click(screen.getByRole('button', { name: 'Chest' }));
     await user.click(screen.getByRole('button', { name: 'Balanced' }));
     await user.click(screen.getByRole('radio', { name: /Hard/i }));
@@ -100,8 +101,18 @@ describe('SwapModal, MyGymView Advanced Controls, TodayView Actions, and Full Wo
     render(<App />);
     await screen.findByRole('heading', { name: /Ready, John\?/i });
 
-    // Open My Gym via header subtitle shortcut button
+    // Open Header Location Quick-Switcher -> jump to Customize Equipment & Gyms
     await user.click(screen.getByTitle(/Switch or customize your gym/i));
+    const switcher = await screen.findByRole('dialog', { name: /Switch Gym Location/i });
+    await user.click(within(switcher).getByRole('button', { name: /Customize Equipment & Gyms/i }));
+    expect(await screen.findByRole('heading', { name: 'The Arden' })).toBeInTheDocument();
+
+    // Inline Rename Gym in My Gym ("The Arden" -> "The Arden Club" -> back to "The Arden")
+    await user.click(screen.getByRole('button', { name: /Rename gym/i }));
+    const renameInput = screen.getByLabelText(/Gym name/i);
+    await user.clear(renameInput);
+    await user.type(renameInput, 'The Arden');
+    await user.click(screen.getByRole('button', { name: /^Save$/i }));
     expect(await screen.findByRole('heading', { name: 'The Arden' })).toBeInTheDocument();
 
     // 1. Toggle first machine Off and back On
@@ -276,5 +287,72 @@ describe('SwapModal, MyGymView Advanced Controls, TodayView Actions, and Full Wo
 
     expect(await screen.findByRole('heading', { name: /Session Complete/i })).toBeInTheDocument();
   });
+
+  it('quick-starts a Hotel Gym visit from the Header Location Switcher and filters Strength Progression by gym in Momentum', async () => {
+    await storageRepo.initializeAndLoad();
+    await storageRepo.saveSettings({
+      userName: 'John',
+      gymName: 'The Arden',
+      onboardingCompleted: true,
+    });
+
+    // Seed progression across two distinct gyms so Momentum renders the gym scope filter
+    await storageRepo.saveExerciseProgress({
+      exerciseId: 'ex-machine-chest-press',
+      currentWeight: 105,
+      lastReps: 15,
+      lastEffort: 'easy',
+      isCalibrated: false,
+      source: 'logged',
+      totalSessions: 4,
+      lastGymId: 'building-gym',
+      lastGymName: 'The Arden',
+      updatedAt: '2026-12-01T08:00:00Z',
+    });
+    await storageRepo.saveExerciseProgress({
+      exerciseId: 'ex-db-floor-press',
+      currentWeight: 35,
+      lastReps: 14,
+      lastEffort: 'just_right',
+      isCalibrated: false,
+      source: 'logged',
+      totalSessions: 2,
+      lastGymId: 'gym-hotel-prev',
+      lastGymName: 'Westin Hotel Gym',
+      updatedAt: '2026-12-02T08:00:00Z',
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole('heading', { name: /Ready, John\?/i });
+
+    // 1. Open Header Location Quick-Switcher -> Quick-Start Hotel Gym Visit in 1 tap!
+    await user.click(screen.getByTitle(/Switch or customize your gym/i));
+    const switcher = await screen.findByRole('dialog', { name: /Switch Gym Location/i });
+    await user.click(within(switcher).getByRole('button', { name: /Quick-Start Hotel Gym Visit/i }));
+
+    expect(await screen.findByRole('button', { name: /Back to The Arden/i })).toBeInTheDocument();
+
+    // 2. Re-open Header Location Quick-Switcher -> switch right back to The Arden
+    await user.click(screen.getByTitle(/Switch or customize your gym/i));
+    const switcher2 = await screen.findByRole('dialog', { name: /Switch Gym Location/i });
+    await user.click(within(switcher2).getByRole('button', { name: /The Arden/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /Back to The Arden/i })).not.toBeInTheDocument();
+    });
+
+    // 3. Open Momentum -> filter Strength Progression between All Gyms and The Arden
+    await user.click(screen.getByRole('button', { name: /Momentum/i }));
+    const filterGroup = await screen.findByRole('group', { name: /Filter progression by gym/i });
+    expect(screen.getByText(/Westin Hotel Gym/i)).toBeInTheDocument();
+
+    await user.click(within(filterGroup).getByRole('button', { name: 'The Arden' }));
+    expect(screen.queryByText(/Westin Hotel Gym/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/105 → 120 lbs/i)).toBeInTheDocument();
+
+    await user.click(within(filterGroup).getByRole('button', { name: 'All Gyms' }));
+    expect(screen.getByText(/Westin Hotel Gym/i)).toBeInTheDocument();
+  });
 });
+
 

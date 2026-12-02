@@ -135,4 +135,49 @@ describe('IndexedDBStorageRepository', () => {
       targetRepo.importAll({ version: 99 as 1, exportedAt: '', equipment: [], exercises: [], sessions: [], progress: [] })
     ).rejects.toThrow(/Unsupported/);
   });
+
+  it('migrates legacy v1 installs to the v2 Matrix gym catalog while removing phantom eq-cable and keeping custom gear', async () => {
+    const repo = new IndexedDBStorageRepository('test-v1-migration-db');
+    // Simulate a legacy v1 install (importAll writes old equipment without defaultCatalogVersion=2 if we seed manually)
+    await repo.saveEquipment({
+      id: 'eq-cable',
+      gymId: DEFAULT_GYM_ID,
+      name: 'Cable / Functional Trainer',
+      category: 'machine',
+      weightUnit: 'lbs',
+      weightOptions: [10, 20, 30],
+      isAvailable: true,
+    });
+    await repo.saveEquipment({
+      id: 'eq-chest-press',
+      gymId: DEFAULT_GYM_ID,
+      name: 'Chest Press Machine',
+      category: 'machine',
+      weightUnit: 'lbs',
+      weightOptions: [15, 30, 45],
+      isAvailable: false, // user had toggled this off -> must stay false!
+    });
+    await repo.saveEquipment({
+      id: 'eq-user-custom',
+      gymId: DEFAULT_GYM_ID,
+      name: 'Ankle Weights',
+      category: 'free_weight',
+      weightUnit: 'lbs',
+      weightOptions: [5, 10],
+      isAvailable: true,
+    });
+
+    const migrated = await repo.initializeAndLoad();
+    const ids = migrated.equipment.map((e) => e.id);
+
+    expect(ids).not.toContain('eq-cable');
+    expect(ids).toContain('eq-barbell-rack');
+    expect(ids).toContain('eq-smith');
+    expect(ids).toContain('eq-leg-ext-curl');
+    expect(ids).toContain('eq-kettlebells');
+    expect(ids).toContain('eq-trx');
+    expect(ids).toContain('eq-user-custom');
+    expect(migrated.equipment.find((e) => e.id === 'eq-chest-press')?.isAvailable).toBe(false);
+    expect(migrated.equipment.find((e) => e.id === 'eq-chest-press')?.name).toContain('Matrix Multi-Press');
+  });
 });

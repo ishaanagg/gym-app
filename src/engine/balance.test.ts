@@ -99,7 +99,7 @@ describe('balanced strength selection', () => {
     const s20a = generateWorkoutSession(20, DEFAULT_EQUIPMENT, DEFAULT_EXERCISES, [squatHeavy], {}, rng0);
     expect(strengthPlanes(s20a)[2]).toBe('hinge');
 
-    const hingeHeavy = session('s', '2026-11-24T10:00:00Z', [pe('ex-db-rdl'), pe('ex-cable-pull-through')]);
+    const hingeHeavy = session('s', '2026-11-24T10:00:00Z', [pe('ex-db-rdl'), pe('ex-machine-leg-curl')]);
     const s20b = generateWorkoutSession(20, DEFAULT_EQUIPMENT, DEFAULT_EXERCISES, [hingeHeavy], {}, rng0);
     expect(strengthPlanes(s20b)[2]).toBe('squat');
 
@@ -112,7 +112,10 @@ describe('balanced strength selection', () => {
     const next = generateWorkoutSession(30, DEFAULT_EQUIPMENT, DEFAULT_EXERCISES, [lastHorizontal], {}, rng0);
     expect(strengthIds(next)[0]).toBe('ex-db-overhead-press');
 
-    const lastVertical = session('s', '2026-11-24T10:00:00Z', [pe('ex-db-overhead-press')]);
+    const lastVertical = session('s', '2026-11-24T10:00:00Z', [
+      pe('ex-db-overhead-press'),
+      pe('ex-machine-shoulder-press'),
+    ]);
     const next2 = generateWorkoutSession(30, DEFAULT_EQUIPMENT, DEFAULT_EXERCISES, [lastVertical], {}, rng0);
     expect(strengthIds(next2)[0]).not.toBe('ex-db-overhead-press');
     expect(strengthPlanes(next2)[0]).toBe('horizontal_push');
@@ -126,9 +129,11 @@ describe('balanced strength selection', () => {
     }
   });
 
-  it('still generates a full strength block when the only vertical push is unavailable', () => {
-    const noDumbbells = DEFAULT_EQUIPMENT.map((e) => (e.id === 'eq-dumbbells' ? { ...e, isAvailable: false } : e));
-    const s = generateWorkoutSession(60, noDumbbells, DEFAULT_EXERCISES, [], {}, rng0);
+  it('still generates a full strength block when loaded vertical push gear is unavailable', () => {
+    const noVerticalGear = DEFAULT_EQUIPMENT.map((e) =>
+      e.id === 'eq-dumbbells' || e.id === 'eq-chest-press' ? { ...e, isAvailable: false } : e
+    );
+    const s = generateWorkoutSession(60, noVerticalGear, DEFAULT_EXERCISES, [], {}, rng0);
     const ids = strengthIds(s);
     expect(ids.every(Boolean)).toBe(true);
     expect(ids.length).toBeGreaterThanOrEqual(5);
@@ -150,13 +155,13 @@ describe('getSwapCandidates balance ordering', () => {
   it('orders same-plane, non-recent candidates first when history is provided', () => {
     const current = generateWorkoutSession(30, DEFAULT_EQUIPMENT, DEFAULT_EXERCISES, [], {}, rng0);
     const pushEx = byId(strengthIds(current)[0]);
-    const history = [session('h', '2026-11-24T10:00:00Z', [pe('ex-cable-chest-press')])];
+    const history = [session('h', '2026-11-24T10:00:00Z', [pe('ex-db-floor-press')])];
     const ordered = getSwapCandidates(pushEx, 'strength', current, DEFAULT_EQUIPMENT, DEFAULT_EXERCISES, history);
     const plain = getSwapCandidates(pushEx, 'strength', current, DEFAULT_EQUIPMENT, DEFAULT_EXERCISES);
 
     expect(new Set(ordered.map((e) => e.id))).toEqual(new Set(plain.map((e) => e.id)));
     expect(resolvePlane(ordered[0])).toBe(resolvePlane(pushEx));
-    expect(ordered[0].id).not.toBe('ex-cable-chest-press');
+    expect(ordered[0].id).not.toBe('ex-db-floor-press');
   });
 });
 

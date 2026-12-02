@@ -68,6 +68,19 @@ const ACTIVE_SESSION_KEY = 'activeSession';
 const SETTINGS_KEY = 'settings';
 /** Set once defaults are seeded so deleting every machine doesn't re-seed them on next load. */
 const EQUIPMENT_SEEDED_KEY = 'equipmentSeeded';
+/** Tracks default equipment lineup version so v1 installs upgrade to the real Matrix gym catalog once. */
+const CATALOG_VERSION_KEY = 'defaultCatalogVersion';
+const CURRENT_CATALOG_VERSION = 2;
+
+const LEGACY_REMOVED_EQUIPMENT_IDS = new Set(['eq-cable']);
+const LEGACY_REMOVED_EXERCISE_IDS = new Set([
+  'ex-cable-chest-press',
+  'ex-cable-face-pull',
+  'ex-cable-tricep-pushdown',
+  'ex-cable-overhead-tricep',
+  'ex-cable-pull-through',
+  'ex-cable-pallof',
+]);
 
 export class IndexedDBStorageRepository implements StorageRepository {
   private dbPromise: Promise<IDBPDatabase<GymDB>> | null = null;
@@ -124,15 +137,53 @@ export class IndexedDBStorageRepository implements StorageRepository {
 
     let equipment = await db.getAll('equipment');
     const seeded = Boolean((await db.get('meta', EQUIPMENT_SEEDED_KEY))?.value);
+    const catalogVersion = Number((await db.get('meta', CATALOG_VERSION_KEY))?.value ?? 0);
+
     if (equipment.length === 0 && !seeded) {
-      const tx = db.transaction('equipment', 'readwrite');
-      await Promise.all(DEFAULT_EQUIPMENT.map((item) => tx.store.put(item)));
+      const tx = db.transaction(['equipment', 'meta'], 'readwrite');
+      await Promise.all(DEFAULT_EQUIPMENT.map((item) => tx.objectStore('equipment').put(item)));
+      await tx.objectStore('meta').put({ key: EQUIPMENT_SEEDED_KEY, value: true });
+      await tx.objectStore('meta').put({ key: CATALOG_VERSION_KEY, value: CURRENT_CATALOG_VERSION });
       await tx.done;
       equipment = DEFAULT_EQUIPMENT;
+    } else if (catalogVersion < CURRENT_CATALOG_VERSION) {
+      // One-time upgrade for existing v1 installs to the real Matrix building-gym lineup
+      if (equipment.length > 0) {
+        const existingById = new Map(equipment.map((item) => [item.id, item]));
+        const defaultIds = new Set(DEFAULT_EQUIPMENT.map((d) => d.id));
+
+        const migratedDefaults = DEFAULT_EQUIPMENT.map((def) => {
+          const prev = existingById.get(def.id);
+          return prev ? { ...def, isAvailable: prev.isAvailable } : def;
+        });
+        const preservedCustom = equipment.filter(
+          (item) => !defaultIds.has(item.id) && !LEGACY_REMOVED_EQUIPMENT_IDS.has(item.id)
+        );
+        const nextEquipment = [...migratedDefaults, ...preservedCustom];
+
+        const tx = db.transaction(['equipment', 'exercises', 'meta'], 'readwrite');
+        for (const oldId of LEGACY_REMOVED_EQUIPMENT_IDS) {
+          await tx.objectStore('equipment').delete(oldId);
+        }
+        for (const oldExId of LEGACY_REMOVED_EXERCISE_IDS) {
+          await tx.objectStore('exercises').delete(oldExId);
+        }
+        for (const item of nextEquipment) {
+          await tx.objectStore('equipment').put(item);
+        }
+        await tx.objectStore('meta').put({ key: EQUIPMENT_SEEDED_KEY, value: true });
+        await tx.objectStore('meta').put({
+          key: CATALOG_VERSION_KEY,
+          value: CURRENT_CATALOG_VERSION,
+        });
+        await tx.done;
+        equipment = nextEquipment;
+      } else {
+        await db.put('meta', { key: EQUIPMENT_SEEDED_KEY, value: true });
+        await db.put('meta', { key: CATALOG_VERSION_KEY, value: CURRENT_CATALOG_VERSION });
+      }
     }
-    if (!seeded) {
-      await db.put('meta', { key: EQUIPMENT_SEEDED_KEY, value: true });
-    }
+
     // Backfill schema fields added in v2 for existing local rows
     equipment = equipment.map((item) => ({
       ...item,
@@ -140,7 +191,9 @@ export class IndexedDBStorageRepository implements StorageRepository {
       weightUnit: item.weightUnit ?? 'lbs',
     }));
 
-    const storedExercises = await db.getAll('exercises');
+    const storedExercises = (await db.getAll('exercises')).filter(
+      (ex) => !LEGACY_REMOVED_EXERCISE_IDS.has(ex.id)
+    );
     const { merged: exercises, changed } = mergeExercisesWithDefaults(
       storedExercises,
       DEFAULT_EXERCISES

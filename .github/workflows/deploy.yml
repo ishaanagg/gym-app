@@ -35,8 +35,8 @@ jobs:
       - name: Run linter (zero warnings allowed)
         run: npm run lint
 
-      - name: Run unit, storage, fuzz, and UI integration tests
-        run: npm test
+      - name: Run unit, storage, fuzz, and UI integration tests with coverage gate
+        run: npm run test:coverage
 
       - name: Build production bundle
         run: npm run build

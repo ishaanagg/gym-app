@@ -114,4 +114,90 @@ describe('GoogleDriveBackupProvider', () => {
     expect(revokeSpy).toHaveBeenCalledWith('mock-access-token');
     expect(provider.isConnected()).toBe(false);
   });
+
+  it('handles OAuth callback errors, popup error_callback, HTTP 500 errors, and getLastBackupTime()', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+
+    // 1. OAuth callback returns error
+    window.google = {
+      accounts: {
+        oauth2: {
+          initTokenClient: (cfg) => ({
+            requestAccessToken: () => {
+              cfg.callback({ error: 'access_denied', error_description: 'Access denied by user.' });
+            },
+          }),
+          revoke: revokeSpy,
+        },
+      },
+    };
+    const deniedProvider = new GoogleDriveBackupProvider('client-123.apps.googleusercontent.com');
+    await expect(deniedProvider.connect()).rejects.toThrow(/Access denied by user/);
+
+    // 2. OAuth popup closed triggers error_callback
+    window.google = {
+      accounts: {
+        oauth2: {
+          initTokenClient: (cfg) => ({
+            requestAccessToken: () => {
+              cfg.error_callback?.({ type: 'popup_closed' });
+            },
+          }),
+          revoke: revokeSpy,
+        },
+      },
+    };
+    const popupClosedProvider = new GoogleDriveBackupProvider('client-123.apps.googleusercontent.com');
+    await expect(popupClosedProvider.connect()).rejects.toThrow(/popup_closed/);
+
+    // 3. Dynamically loads GIS script tag when window.google is initially absent
+    delete window.google;
+    const appendSpy = vi.spyOn(document.head, 'appendChild').mockImplementation((node) => {
+      const script = node as HTMLScriptElement;
+      // Simulate script failure first
+      queueMicrotask(() => script.onerror?.(new Event('error')));
+      return node;
+    });
+    const scriptFailProvider = new GoogleDriveBackupProvider('client-123.apps.googleusercontent.com');
+    await expect(scriptFailProvider.connect()).rejects.toThrow(/Could not load Google sign-in/);
+
+    // Now simulate successful GIS script load
+    appendSpy.mockImplementation((node) => {
+      const script = node as HTMLScriptElement;
+      window.google = {
+        accounts: {
+          oauth2: {
+            initTokenClient: (cfg) => ({
+              requestAccessToken: () => {
+                cfg.callback({ access_token: 'loaded-token', expires_in: 3600 });
+              },
+            }),
+            revoke: revokeSpy,
+          },
+        },
+      };
+      queueMicrotask(() => script.onload?.(new Event('load')));
+      return node;
+    });
+
+    const workingProvider = new GoogleDriveBackupProvider('client-123.apps.googleusercontent.com');
+    await workingProvider.connect();
+    expect(workingProvider.isConnected()).toBe(true);
+
+    // 4. getLastBackupTime returns timestamp or null, and non-401 HTTP status throws Drive error
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ files: [{ id: 'f-1', modifiedTime: '2026-12-02T09:30:00Z' }] }),
+        { status: 200 }
+      )
+    );
+    expect(await workingProvider.getLastBackupTime()).toBe('2026-12-02T09:30:00Z');
+
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ files: [] }), { status: 200 }));
+    expect(await workingProvider.getLastBackupTime()).toBeNull();
+
+    fetchMock.mockResolvedValueOnce(new Response('Server Error', { status: 503 }));
+    await expect(workingProvider.getLastBackupTime()).rejects.toThrow(/Google Drive error \(503\)/);
+  });
 });
+

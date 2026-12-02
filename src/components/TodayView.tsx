@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeftRight, Play, Plus, RefreshCw, RotateCcw } from 'lucide-react';
+import { ArrowLeftRight, Luggage, Play, Plus, RefreshCw, RotateCcw } from 'lucide-react';
 import type {
   BlockType,
   Equipment,
   Exercise,
+  GymProfile,
   PlannedExercise,
   SessionDuration,
   SessionIntensity,
@@ -34,6 +35,9 @@ interface TodayViewProps {
   recentSessions: WorkoutSession[];
   equipment: Equipment[];
   exercises: Exercise[];
+  activeGym?: GymProfile;
+  defaultGym?: GymProfile;
+  onSwitchToDefaultGym?: () => void;
   onRegenerate: () => void;
   onSwapExercise: (blockType: BlockType, instanceId: string, newExercise: Exercise) => void;
   onAddExercise: (newExercise: Exercise) => void;
@@ -64,6 +68,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
   recentSessions,
   equipment,
   exercises,
+  activeGym,
+  defaultGym,
+  onSwitchToDefaultGym,
   onRegenerate,
   onSwapExercise,
   onAddExercise,
@@ -88,6 +95,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
   );
 
   const totalMovements = session.blocks.reduce((sum, b) => sum + b.exercises.length, 0);
+  const isVisitingNonDefault =
+    Boolean(activeGym) && Boolean(defaultGym) && activeGym!.id !== defaultGym!.id;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -97,6 +106,45 @@ export const TodayView: React.FC<TodayViewProps> = ({
         </h1>
         <p className="page-subtitle">{focusSummary}</p>
       </div>
+
+      {/* Active Temporary / Secondary Gym Indicator */}
+      {isVisitingNonDefault && activeGym && defaultGym && (
+        <div
+          className="rest-pill-inline"
+          style={{
+            height: 'auto',
+            minHeight: 42,
+            padding: '8px 12px',
+            background: activeGym.isTemporary
+              ? 'rgba(245, 158, 11, 0.1)'
+              : 'rgba(16, 185, 129, 0.08)',
+            borderColor: activeGym.isTemporary
+              ? 'rgba(245, 158, 11, 0.35)'
+              : 'rgba(16, 185, 129, 0.3)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+            <Luggage
+              size={15}
+              color={activeGym.isTemporary ? '#fbbf24' : 'var(--accent-emerald-bright)'}
+              style={{ flexShrink: 0 }}
+            />
+            <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
+              {activeGym.isTemporary ? 'Visiting' : 'Gym'}: <strong>{activeGym.name}</strong>
+            </span>
+          </div>
+          {onSwitchToDefaultGym && (
+            <button
+              type="button"
+              className="rest-pill-btn"
+              onClick={onSwitchToDefaultGym}
+              style={{ flexShrink: 0 }}
+            >
+              Back to {defaultGym.name}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Paused Workout Recovery */}
       {inProgressSession && (
@@ -292,7 +340,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                         )}
                       </div>
                       <div className="exercise-meta">
-                        {eq?.name} ·{' '}
+                        {eq?.name ?? 'Mat & Floor Space'} ·{' '}
                         <span className="mono">
                           {ex.isTimed
                             ? `${Math.round(

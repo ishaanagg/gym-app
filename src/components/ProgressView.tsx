@@ -150,6 +150,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       {entry.currentWeight > 0
                         ? `${entry.currentWeight} ${unit} × ${entry.lastReps}${repSuffix}`
                         : `${entry.lastReps} ${repUnit}`}
+                      {entry.lastGymName ? ` · ${entry.lastGymName}` : ''}
                     </div>
                   </div>
                   <div style={{ textAlign: 'right' }}>
@@ -179,9 +180,14 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
           <div>
             {completedSessions.slice(0, 8).map((s) => {
-              const dateStr = new Date(s.completedAt ?? s.createdAt).toLocaleDateString(undefined, {
+              const dt = new Date(s.completedAt ?? s.createdAt);
+              const dateStr = dt.toLocaleDateString(undefined, {
                 month: 'short',
                 day: 'numeric',
+              });
+              const timeStr = dt.toLocaleTimeString(undefined, {
+                hour: 'numeric',
+                minute: '2-digit',
               });
               const setsDone = s.blocks.reduce(
                 (sum, b) =>
@@ -196,9 +202,12 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 <div key={s.id} className="exercise-row">
                   <div>
                     <div className="exercise-name">
-                      {dateStr} · {s.durationMin} min
+                      {dateStr} · {timeStr}
                     </div>
-                    <div className="exercise-meta">{setsDone} sets completed</div>
+                    <div className="exercise-meta">
+                      {setsDone} sets completed
+                      {s.gymName ? ` · ${s.gymName}${s.isTemporaryGym ? ' (Temp)' : ''}` : ''}
+                    </div>
                   </div>
                   <span className="badge badge-slate mono">{s.durationMin}m</span>
                 </div>

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_EXERCISES } from '../data/defaultExercises';
 import { DEFAULT_EQUIPMENT, DEFAULT_GYM_ID } from '../data/defaultInventory';
-import type { Exercise, GymExportData, WorkoutSession } from '../types/gym';
-import { IndexedDBStorageRepository } from './storage';
+import type { Exercise, GymExportData, GymProfile, WorkoutSession } from '../types/gym';
+import { buildExerciseLogsFromSession, IndexedDBStorageRepository } from './storage';
 
 describe('IndexedDBStorageRepository', () => {
   it('seeds default equipment and exercises on first load', async () => {
@@ -180,4 +181,185 @@ describe('IndexedDBStorageRepository', () => {
     expect(migrated.equipment.find((e) => e.id === 'eq-chest-press')?.isAvailable).toBe(false);
     expect(migrated.equipment.find((e) => e.id === 'eq-chest-press')?.name).toContain('Matrix Multi-Press');
   });
+
+  it('stores multiple gyms, temporary hotel visits, and timestamped ExerciseLogEntry records across deleteGym and backups', async () => {
+    const repo = new IndexedDBStorageRepository('test-multigym-backup-db');
+    await repo.initializeAndLoad();
+
+    const officeGym: GymProfile = {
+      id: 'gym-office',
+      name: 'Office Fitness Center',
+      isTemporary: false,
+      createdAt: '2026-12-01T09:00:00Z',
+    };
+    const hotelGym: GymProfile = {
+      id: 'gym-hotel-marriott',
+      name: 'Marriott Hotel Gym',
+      isTemporary: true,
+      createdAt: '2026-12-02T07:00:00Z',
+    };
+    await repo.saveGym(officeGym);
+    await repo.saveGym(hotelGym);
+
+    await repo.saveEquipment({
+      id: 'eq-hotel-db',
+      gymId: hotelGym.id,
+      name: 'Hotel Dumbbells & Bench',
+      category: 'free_weight',
+      weightUnit: 'lbs',
+      weightOptions: [10, 20, 30, 40, 50],
+      isAvailable: true,
+    });
+
+    const hotelCurl: Exercise = {
+      id: 'ex-hotel-db-curl',
+      name: 'Dumbbell Bicep Curls',
+      equipmentId: 'eq-hotel-db',
+      gymId: hotelGym.id,
+      createdAt: '2026-12-02T07:00:00Z',
+      block: 'strength',
+      pattern: 'upper_isolation',
+      repRange: [12, 15],
+      visualKey: 'arm_curl',
+      safetyCues: ['Pin elbows at sides.', 'Lower under control.'],
+    };
+    await repo.saveExercise(hotelCurl);
+
+    await repo.saveSettings({
+      userName: 'John',
+      gymName: hotelGym.name,
+      defaultGymId: officeGym.id,
+      activeGymId: hotelGym.id,
+      onboardingCompleted: true,
+    });
+
+    const hotelSession: WorkoutSession = {
+      id: 'sess-hotel-1',
+      gymId: hotelGym.id,
+      gymName: hotelGym.name,
+      isTemporaryGym: true,
+      status: 'completed',
+      createdAt: '2026-12-02T07:15:00Z',
+      startedAt: '2026-12-02T07:15:10Z',
+      completedAt: '2026-12-02T07:35:00Z',
+      durationMin: 20,
+      blocks: [
+        {
+          type: 'strength',
+          title: 'Strength',
+          estimatedMinutes: 12,
+          exercises: [
+            {
+              instanceId: 'pe-hotel-1',
+              exerciseId: hotelCurl.id,
+              gymId: hotelGym.id,
+              isFirstTime: false,
+              startedAt: '2026-12-02T07:18:00Z',
+              completedAt: '2026-12-02T07:22:00Z',
+              effort: 'just_right',
+              sets: [
+                {
+                  setNumber: 1,
+                  targetReps: 15,
+                  targetWeight: 25,
+                  actualReps: 15,
+                  actualWeight: 25,
+                  completed: true,
+                  completedAt: '2026-12-02T07:19:30Z',
+                },
+                {
+                  setNumber: 2,
+                  targetReps: 15,
+                  targetWeight: 25,
+                  actualReps: 14,
+                  actualWeight: 25,
+                  completed: true,
+                  completedAt: '2026-12-02T07:21:45Z',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const exMap = new Map<string, Exercise>(
+      [...DEFAULT_EXERCISES, hotelCurl].map((e) => [e.id, e])
+    );
+    const eqMap = new Map(
+      [
+        ...DEFAULT_EQUIPMENT,
+        {
+          id: 'eq-hotel-db',
+          gymId: hotelGym.id,
+          name: 'Hotel Dumbbells & Bench',
+          category: 'free_weight' as const,
+          weightUnit: 'lbs' as const,
+          weightOptions: [10, 20, 30, 40, 50],
+          isAvailable: true,
+        },
+      ].map((e) => [e.id, e])
+    );
+    const logs = buildExerciseLogsFromSession(hotelSession, exMap, eqMap, hotelGym.name);
+
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      sessionId: 'sess-hotel-1',
+      exerciseId: 'ex-hotel-db-curl',
+      exerciseName: 'Dumbbell Bicep Curls',
+      gymId: 'gym-hotel-marriott',
+      gymName: 'Marriott Hotel Gym',
+      isTemporaryGym: true,
+      startedAt: '2026-12-02T07:18:00Z',
+      performedAt: '2026-12-02T07:22:00Z',
+      setsCompleted: 2,
+      topWeight: 25,
+      totalReps: 29,
+      effort: 'just_right',
+    });
+
+    await repo.saveWorkoutSession(hotelSession);
+    await repo.saveExerciseLogs(logs);
+
+    // Ending the hotel visit deletes the temporary gym & its equipment/custom exercise,
+    // while preserving the completed session AND denormalized exercise analytics!
+    await repo.deleteGym(hotelGym.id);
+    await repo.saveSettings({
+      userName: 'John',
+      gymName: officeGym.name,
+      defaultGymId: officeGym.id,
+      activeGymId: officeGym.id,
+      onboardingCompleted: true,
+    });
+
+    const afterEndVisit = await repo.initializeAndLoad();
+    expect(afterEndVisit.gyms.map((g) => g.id)).toContain('gym-office');
+    expect(afterEndVisit.gyms.map((g) => g.id)).not.toContain('gym-hotel-marriott');
+    expect(afterEndVisit.equipment.find((e) => e.id === 'eq-hotel-db')).toBeUndefined();
+    expect(afterEndVisit.sessions).toHaveLength(1);
+    expect(afterEndVisit.exerciseLogs).toHaveLength(1);
+    expect(afterEndVisit.exerciseLogs[0].gymName).toBe('Marriott Hotel Gym');
+
+    // Full backup export + restore preserves all gyms, defaultGymId, activeGymId, and exerciseLogs
+    const backup = await repo.exportAll();
+    expect(backup.gyms?.map((g) => g.id)).toContain('gym-office');
+    expect(backup.exerciseLogs).toHaveLength(1);
+
+    const restoredRepo = new IndexedDBStorageRepository('test-multigym-restore-dest');
+    await restoredRepo.importAll(backup);
+    const restored = await restoredRepo.initializeAndLoad();
+
+    expect(restored.settings.defaultGymId).toBe('gym-office');
+    expect(restored.settings.activeGymId).toBe('gym-office');
+    expect(restored.settings.gymName).toBe('Office Fitness Center');
+    expect(restored.gyms.map((g) => g.id)).toContain('gym-office');
+    expect(restored.exerciseLogs).toHaveLength(1);
+    expect(restored.exerciseLogs[0]).toMatchObject({
+      gymId: 'gym-hotel-marriott',
+      gymName: 'Marriott Hotel Gym',
+      isTemporaryGym: true,
+      performedAt: '2026-12-02T07:22:00Z',
+    });
+  });
 });
+

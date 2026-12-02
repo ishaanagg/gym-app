@@ -43,6 +43,9 @@ export type SessionIntensity = 'light' | 'medium' | 'hard';
 export interface SessionOptions {
   targets?: TargetArea[];
   intensity?: SessionIntensity;
+  gymId?: string;
+  gymName?: string;
+  isTemporaryGym?: boolean;
 }
 
 export type BlockType = 'warmup' | 'strength' | 'core' | 'cardio' | 'stretch';
@@ -91,6 +94,17 @@ export type VisualKey =
   | 'mobility_flow'
   | 'stretch_reach';
 
+export type GymTemplateId = 'hotel' | 'commercial' | 'bodyweight';
+
+export interface GymProfile {
+  id: string;
+  name: string;
+  /** True for one-off or travel visits (e.g. a hotel gym) so your Default Gym stays untouched. */
+  isTemporary?: boolean;
+  createdAt: string;
+  lastUsedAt?: string;
+}
+
 export interface Equipment {
   id: string;
   gymId: string;
@@ -111,6 +125,10 @@ export interface Exercise {
   id: string;
   name: string;
   equipmentId: string;
+  /** Optional gym scope for custom or gym-specific auto-linked exercises. */
+  gymId?: string;
+  /** ISO timestamp when a custom or gym-specific exercise was created. */
+  createdAt?: string;
   block: BlockType;
   pattern: MovementPattern;
   /** Optional; falls back to a default derived from `pattern` via resolvePlane(). */
@@ -135,6 +153,8 @@ export interface PlannedSet {
   actualWeight: number;
   actualReps: number;
   completed: boolean;
+  /** Exact ISO timestamp when this set was completed. */
+  completedAt?: string;
 }
 
 export interface PlannedExercise {
@@ -143,6 +163,12 @@ export interface PlannedExercise {
   isFirstTime: boolean;
   sets: PlannedSet[];
   effort?: EffortRating;
+  /** Gym ID where this exercise was performed. */
+  gymId?: string;
+  /** Exact ISO timestamp when the user started logging this exercise. */
+  startedAt?: string;
+  /** Exact ISO timestamp when the user finished this exercise. */
+  completedAt?: string;
 }
 
 export interface WorkoutBlock {
@@ -155,8 +181,15 @@ export interface WorkoutBlock {
 export interface WorkoutSession {
   id: string;
   gymId: string;
+  /** Snapshot of gym name at workout time (preserved even if a temporary gym is later removed). */
+  gymName?: string;
+  /** True if logged at a temporary/hotel gym. */
+  isTemporaryGym?: boolean;
   status: SessionStatus;
   createdAt: string;
+  /** Exact ISO timestamp when Begin Session was tapped. */
+  startedAt?: string;
+  /** Exact ISO timestamp when the session was finished and saved. */
   completedAt?: string;
   durationMin: SessionDuration;
   intensity?: SessionIntensity;
@@ -172,12 +205,46 @@ export interface ExerciseProgress {
   isCalibrated: boolean;
   source: 'default' | 'calibrated' | 'logged';
   totalSessions: number;
+  /** Exact ISO timestamp when this exercise was last performed. */
   updatedAt: string;
+  /** Gym ID where this exercise was most recently performed. */
+  lastGymId?: string;
+  /** Human-readable gym name where this exercise was most recently performed. */
+  lastGymName?: string;
+}
+
+/**
+ * Denormalized per-exercise analytics record persisted locally and in backups
+ * so future analytics can slice volume, effort, time-of-day, and gym usage even
+ * if temporary hotel gyms or custom machines are later deleted.
+ */
+export interface ExerciseLogEntry {
+  id: string;
+  sessionId: string;
+  exerciseId: string;
+  exerciseName: string;
+  block: BlockType;
+  gymId: string;
+  gymName: string;
+  isTemporaryGym: boolean;
+  startedAt?: string;
+  performedAt: string;
+  durationSec?: number;
+  setsCompleted: number;
+  topWeight: number;
+  weightUnit: WeightUnit;
+  totalReps: number;
+  effort?: EffortRating;
 }
 
 export interface AppSettings {
   userName: string;
+  /** Synced with the currently active gym's name. */
   gymName: string;
+  /** ID of the user's primary / home Default Gym. */
+  defaultGymId?: string;
+  /** ID of the gym currently selected (may be a saved gym or a temporary hotel gym). */
+  activeGymId?: string;
   /** True once the user finishes or skips the first-run onboarding flow. */
   onboardingCompleted?: boolean;
   /** Plays 3-2-1 warning ticks and 0:00 completion chime on timers (defaults to true). */
@@ -191,10 +258,14 @@ export interface AppSettings {
 export interface GymExportData {
   version: 1;
   exportedAt: string;
+  /** Saved and temporary gym profiles (optional when restoring older v1 backups). */
+  gyms?: GymProfile[];
   equipment: Equipment[];
   exercises: Exercise[];
   sessions: WorkoutSession[];
   progress: ExerciseProgress[];
+  /** Timestamped & gym-tagged exercise analytics ledger (optional on older v1 backups). */
+  exerciseLogs?: ExerciseLogEntry[];
   /** Optional so older v1 backups (without settings) still import. */
   settings?: AppSettings;
 }

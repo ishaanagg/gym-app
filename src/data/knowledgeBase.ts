@@ -1,4 +1,6 @@
-import type { Equipment, EquipmentCategory, Exercise } from '../types/gym';
+import type { Equipment, EquipmentCategory, Exercise, GymTemplateId } from '../types/gym';
+import { DEFAULT_EXERCISES } from './defaultExercises';
+import { DEFAULT_EQUIPMENT } from './defaultInventory';
 
 export interface EquipmentArchetype {
   id: string;
@@ -420,6 +422,94 @@ export const EQUIPMENT_ARCHETYPES: EquipmentArchetype[] = [
       },
     ],
   },
+  {
+    id: 'cable_functional',
+    label: 'Dual Cable / Functional Trainer',
+    category: 'machine',
+    defaultWeightsLbs: [10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+    keywords: ['cable', 'functional trainer', 'dual pulley', 'crossover'],
+    exercises: [
+      {
+        name: 'Standing Cable Chest Press',
+        block: 'strength',
+        pattern: 'upper_push',
+        plane: 'horizontal_push',
+        primaryMuscles: ['chest', 'triceps'],
+        repRange: [12, 15],
+        loadMode: 'stack',
+        visualKey: 'chest_press',
+        safetyCues: [
+          'Take a staggered stance for a stable base.',
+          'Keep ribs down and wrists neutral as you press forward.',
+          'Stop hands just before shoulder line on the return.',
+        ],
+      },
+      {
+        name: 'Cable Face Pulls',
+        block: 'strength',
+        pattern: 'upper_pull',
+        plane: 'horizontal_pull',
+        primaryMuscles: ['rear_delts', 'shoulders'],
+        repRange: [12, 16],
+        loadMode: 'stack',
+        visualKey: 'face_pull',
+        safetyCues: [
+          'Set cable at upper-chest height and pull toward your forehead.',
+          'Finish with thumbs pointing back and elbows high.',
+          'Use light-to-moderate weight with zero lower-back lean.',
+        ],
+      },
+      {
+        name: 'Cable Tricep Pushdown',
+        block: 'strength',
+        pattern: 'upper_isolation',
+        primaryMuscles: ['triceps'],
+        repRange: [12, 15],
+        loadMode: 'stack',
+        visualKey: 'tricep_extension',
+        safetyCues: [
+          'Stand tall with elbows tucked comfortably at your ribs.',
+          'Extend forearms straight down without letting shoulders roll forward.',
+          'Control the return until forearms are just above parallel.',
+        ],
+      },
+      {
+        name: 'Cable Pallof Press',
+        block: 'core',
+        pattern: 'core',
+        primaryMuscles: ['core'],
+        repRange: [10, 12],
+        loadMode: 'stack',
+        repUnit: 'per side',
+        visualKey: 'core_rotation',
+        safetyCues: [
+          'Stand sideways to the cable with knees softly bent; complete reps facing both sides.',
+          'Press the handle straight out from your chest without rotating.',
+          'Hold 1 second extended, resisting the cable pulling you sideways.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'dumbbells_bench',
+    label: 'Dumbbells & Bench',
+    category: 'free_weight',
+    defaultWeightsLbs: [5, 10, 15, 20, 25, 30, 35, 40, 45, 50],
+    keywords: ['dumbbell', 'dumbbells', 'free weight rack'],
+    exercises: DEFAULT_EXERCISES.filter((e) => e.equipmentId === 'eq-dumbbells').map(
+      ({ id: _id, equipmentId: _eq, ...rest }) => rest
+    ),
+  },
+  {
+    id: 'treadmill_bike',
+    label: 'Treadmill / Stationary Bike',
+    category: 'cardio',
+    defaultWeightsLbs: [],
+    keywords: ['treadmill', 'stationary bike', 'spin bike', 'peloton', 'cardio'],
+    exercises: DEFAULT_EXERCISES.filter((e) => e.equipmentId === 'eq-cardio').map(
+      ({ id: _id, equipmentId: _eq, ...rest }) => rest
+    ),
+  },
 ];
 
 /**
@@ -446,7 +536,8 @@ export function inferArchetypeFromName(name: string): EquipmentArchetype | undef
 export function buildExercisesForEquipment(
   equipment: Equipment,
   existingExercises: Exercise[],
-  explicitArchetypeId?: string
+  explicitArchetypeId?: string,
+  createdAt: string = new Date().toISOString()
 ): Exercise[] {
   const archetype = explicitArchetypeId
     ? EQUIPMENT_ARCHETYPES.find((a) => a.id === explicitArchetypeId)
@@ -466,5 +557,115 @@ export function buildExercisesForEquipment(
       ...tmpl,
       id: `ex-auto-${equipment.id}-${idx + 1}`,
       equipmentId: equipment.id,
+      gymId: equipment.gymId,
+      createdAt,
     }));
 }
+
+/**
+ * Scaffolds a complete offline Equipment + Exercise set for a new Saved Gym or
+ * Temporary / Hotel Gym so traveling or switching gyms works in 1 tap.
+ */
+export function createGymEquipmentFromTemplate(
+  gymId: string,
+  template: GymTemplateId,
+  nowIso: string = new Date().toISOString()
+): { equipment: Equipment[]; exercises: Exercise[] } {
+  if (template === 'bodyweight') {
+    return {
+      equipment: [
+        {
+          id: `eq-${gymId}-mat`,
+          gymId,
+          name: 'Mat & Floor Space',
+          category: 'bodyweight',
+          weightUnit: 'lbs',
+          weightOptions: [],
+          isAvailable: true,
+          notes: 'Bodyweight, hotel room, or travel floor space',
+        },
+      ],
+      exercises: [],
+    };
+  }
+
+  if (template === 'commercial') {
+    const idMap = new Map<string, string>();
+    const clonedEquipment: Equipment[] = DEFAULT_EQUIPMENT.map((def, idx) => {
+      const nextId = `eq-${gymId}-${idx + 1}`;
+      idMap.set(def.id, nextId);
+      return {
+        ...def,
+        id: nextId,
+        gymId,
+        isAvailable: true,
+      };
+    });
+
+    const clonedExercises: Exercise[] = DEFAULT_EXERCISES.filter(
+      (ex) => ex.equipmentId !== 'eq-mat' && idMap.has(ex.equipmentId)
+    ).map((ex, idx) => ({
+      ...ex,
+      id: `ex-${gymId}-${idx + 1}`,
+      equipmentId: idMap.get(ex.equipmentId)!,
+      gymId,
+      createdAt: nowIso,
+    }));
+
+    return { equipment: clonedEquipment, exercises: clonedExercises };
+  }
+
+  // 'hotel' — Classic Hotel / Compact Travel Gym (Dumbbells + Dual Cable + Cardio + Mat)
+  const dbEq: Equipment = {
+    id: `eq-${gymId}-db`,
+    gymId,
+    name: 'Hotel Dumbbells & Bench',
+    category: 'free_weight',
+    weightUnit: 'lbs',
+    weightOptions: [5, 10, 15, 20, 25, 30, 35, 40, 45, 50],
+    isAvailable: true,
+    notes: '5–50 lb pairs + adjustable bench (edit max weight anytime)',
+  };
+  const cableEq: Equipment = {
+    id: `eq-${gymId}-cable`,
+    gymId,
+    name: 'Hotel Dual Cable Pulley',
+    category: 'machine',
+    weightUnit: 'lbs',
+    weightOptions: [10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+    isAvailable: true,
+    notes: 'Toggle Off if hotel only has dumbbells',
+  };
+  const cardioEq: Equipment = {
+    id: `eq-${gymId}-cardio`,
+    gymId,
+    name: 'Hotel Treadmill & Bike',
+    category: 'cardio',
+    weightUnit: 'lbs',
+    weightOptions: [],
+    isAvailable: true,
+    notes: 'Treadmill, bike, or elliptical',
+  };
+  const matEq: Equipment = {
+    id: `eq-${gymId}-mat`,
+    gymId,
+    name: 'Mat & Floor Space',
+    category: 'bodyweight',
+    weightUnit: 'lbs',
+    weightOptions: [],
+    isAvailable: true,
+    notes: 'Stretching & core floor area',
+  };
+
+  const hotelExercises: Exercise[] = [
+    ...buildExercisesForEquipment(dbEq, [], 'dumbbells_bench', nowIso),
+    ...buildExercisesForEquipment(cableEq, [], 'cable_functional', nowIso),
+    ...buildExercisesForEquipment(cardioEq, [], 'treadmill_bike', nowIso),
+  ];
+
+  return {
+    equipment: [dbEq, cableEq, cardioEq, matEq],
+    exercises: hotelExercises,
+  };
+}
+

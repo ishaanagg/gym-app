@@ -301,4 +301,119 @@ describe('Kinetic End-to-End User Journeys', () => {
     await user.click(screen.getByRole('button', { name: /Complete Set 1/i }));
     expect(screen.getByRole('status')).toHaveTextContent('0:30');
   });
+
+  it('supports Temporary Hotel Gym visits, Saved Gyms with Default Gym switching, and tracks gym + timestamps per exercise in storage & backups', async () => {
+    await storageRepo.initializeAndLoad();
+    await storageRepo.saveSettings({
+      userName: 'John',
+      gymName: 'The Arden',
+      onboardingCompleted: true,
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole('heading', { name: /Ready, John\?/i });
+
+    // 1. Open My Gym -> start a Temporary / Hotel Gym visit ("Marriott Hotel Gym")
+    await user.click(screen.getByRole('button', { name: /My Gym/i }));
+    await user.click(await screen.findByRole('button', { name: /\+ Hotel \/ Temp/i }));
+
+    const gymNameInput = screen.getByLabelText(/Gym Name/i);
+    await user.type(gymNameInput, 'Marriott Hotel Gym');
+    await user.click(screen.getByRole('button', { name: /Start Hotel \/ Temp Visit/i }));
+
+    expect(await screen.findByRole('heading', { name: 'Marriott Hotel Gym' })).toBeInTheDocument();
+    expect(screen.getByText(/Temporary \/ Hotel Visit/i)).toBeInTheDocument();
+
+    // 2. Return to Today -> verify Visiting pill and 1-tap "Back to The Arden" while Default stays The Arden
+    await user.click(screen.getByRole('button', { name: /Today/i }));
+    expect(await screen.findByRole('button', { name: /Back to The Arden/i })).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        (_, el) => el?.tagName === 'SPAN' && /Visiting:\s*Marriott Hotel Gym/i.test(el.textContent ?? '')
+      )
+    ).toBeInTheDocument();
+
+    // 3. Run a 20-min workout at Marriott Hotel Gym and log warm-up + a strength exercise
+    await user.click(screen.getByRole('radio', { name: /20/i }));
+    await user.click(screen.getByRole('button', { name: /Begin 20-Min Session/i }));
+
+    // Complete warm-up (stamps completedAt + gymId on timed exercise)
+    await user.click(await screen.findByRole('button', { name: /Done — Next Movement/i }));
+
+    // Complete Set 1 & Set 2 of first Hotel strength exercise + rate effort
+    await user.click(await screen.findByRole('button', { name: /Complete Set 1/i }));
+    await user.click(await screen.findByRole('button', { name: /Complete Set 2/i }));
+    await user.click(await screen.findByRole('button', { name: /Just Right/i }));
+
+    // End & Save Completed Sets
+    await user.click(screen.getByRole('button', { name: /^Pause$/i }));
+    await user.click(screen.getByRole('button', { name: /End & Save Completed Sets/i }));
+    await user.click(await screen.findByRole('button', { name: /^Done$/i }));
+
+    // Verify WorkoutSession, PlannedExercise, PlannedSet, ExerciseProgress, and ExerciseLogEntry
+    // all recorded Marriott Hotel Gym + ISO timestamps
+    const midState = await storageRepo.initializeAndLoad();
+    const hotelProfile = midState.gyms.find((g) => g.name === 'Marriott Hotel Gym');
+    expect(hotelProfile).toBeDefined();
+    expect(hotelProfile?.isTemporary).toBe(true);
+
+    expect(midState.sessions).toHaveLength(1);
+    const savedSession = midState.sessions[0];
+    expect(savedSession.gymId).toBe(hotelProfile!.id);
+    expect(savedSession.gymName).toBe('Marriott Hotel Gym');
+    expect(savedSession.isTemporaryGym).toBe(true);
+    expect(savedSession.startedAt).toBeTruthy();
+    expect(savedSession.completedAt).toBeTruthy();
+
+    const completedStrength = savedSession.blocks
+      .find((b) => b.type === 'strength')!
+      .exercises.find((pe) => pe.sets.some((s) => s.completed));
+    expect(completedStrength?.gymId).toBe(hotelProfile!.id);
+    expect(completedStrength?.startedAt).toBeTruthy();
+    expect(completedStrength?.completedAt).toBeTruthy();
+    expect(completedStrength?.sets[0].completedAt).toBeTruthy();
+
+    expect(midState.exerciseLogs.length).toBeGreaterThanOrEqual(2);
+    expect(
+      midState.exerciseLogs.every(
+        (l) =>
+          l.gymId === hotelProfile!.id &&
+          l.gymName === 'Marriott Hotel Gym' &&
+          l.isTemporaryGym === true &&
+          Boolean(l.startedAt) &&
+          Boolean(l.performedAt)
+      )
+    ).toBe(true);
+
+    const progressEntries = Object.values(midState.progress);
+    expect(progressEntries.length).toBeGreaterThanOrEqual(1);
+    expect(progressEntries[0].lastGymId).toBe(hotelProfile!.id);
+    expect(progressEntries[0].lastGymName).toBe('Marriott Hotel Gym');
+
+    // 4. End the hotel visit in My Gym -> returns to The Arden while Momentum & backups keep hotel history!
+    await user.click(screen.getByRole('button', { name: /My Gym/i }));
+    await user.click(await screen.findByRole('button', { name: /End Visit/i }));
+    expect(await screen.findByRole('heading', { name: 'The Arden' })).toBeInTheDocument();
+
+    // 5. Save a permanent secondary gym ("Downtown Club") and promote it to Default Gym
+    await user.click(screen.getByRole('button', { name: /^Saved Gym$/i }));
+    await user.type(screen.getByLabelText(/Gym Name/i), 'Downtown Club');
+    await user.click(screen.getByRole('button', { name: /Save & Switch to Gym/i }));
+    expect(await screen.findByRole('heading', { name: 'Downtown Club' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Set as Default Gym/i }));
+    await waitFor(async () => {
+      const exported = await storageRepo.exportAll();
+      const downtown = exported.gyms?.find((g) => g.name === 'Downtown Club');
+      expect(downtown).toBeDefined();
+      expect(exported.settings?.defaultGymId).toBe(downtown!.id);
+      expect(exported.exerciseLogs?.some((l) => l.gymName === 'Marriott Hotel Gym')).toBe(true);
+    });
+
+    // 6. Verify Momentum tab still displays "Marriott Hotel Gym (Temp)" and workout local time
+    await user.click(screen.getByRole('button', { name: /Momentum/i }));
+    expect(await screen.findByText(/Marriott Hotel Gym \(Temp\)/i)).toBeInTheDocument();
+  });
 });
+

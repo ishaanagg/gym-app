@@ -1,6 +1,17 @@
 import React, { useState } from 'react';
-import { Dumbbell, Edit3, Plus, Power, Sparkles, Trash2, X } from 'lucide-react';
-import { DEFAULT_GYM_ID } from '../data/defaultInventory';
+import {
+  Building2,
+  Check,
+  Dumbbell,
+  Edit3,
+  Luggage,
+  Plus,
+  Power,
+  Sparkles,
+  Star,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   EQUIPMENT_ARCHETYPES,
   inferArchetypeFromName,
@@ -11,17 +22,32 @@ import type {
   Equipment,
   EquipmentCategory,
   Exercise,
+  GymProfile,
+  GymTemplateId,
   MovementPattern,
   MovementPlane,
   VisualKey,
   WeightUnit,
 } from '../types/gym';
 import { useBackGuard } from '../utils/backNavigation';
+import { triggerHaptic } from '../utils/ux';
 
 interface MyGymViewProps {
-  gymName: string;
+  gyms: GymProfile[];
+  activeGym: GymProfile;
+  defaultGymId: string;
   equipment: Equipment[];
   exercises: Exercise[];
+  onSelectGym: (gymId: string) => Promise<void>;
+  onSetDefaultGym: (gymId: string) => Promise<void>;
+  onCreateGym: (opts: {
+    name: string;
+    isTemporary: boolean;
+    template: GymTemplateId;
+    makeDefault: boolean;
+  }) => Promise<void>;
+  onPromoteTemporaryGym: (gymId: string) => Promise<void>;
+  onDeleteGym: (gymId: string) => Promise<void>;
   onSaveEquipment: (item: Equipment, archetypeId?: string) => Promise<void>;
   onSaveExercise: (exercise: Exercise) => Promise<void>;
   onDeleteEquipment: (id: string) => Promise<void>;
@@ -39,6 +65,24 @@ const PATTERN_TO_VISUAL: Record<MovementPattern, VisualKey> = {
   stretch: 'stretch_reach',
 };
 
+const GYM_TEMPLATES: { id: GymTemplateId; title: string; subtitle: string }[] = [
+  {
+    id: 'hotel',
+    title: 'Hotel / Compact Gym',
+    subtitle: 'Dumbbells (5–50 lbs), dual cable pulley, treadmill/bike & mat',
+  },
+  {
+    id: 'commercial',
+    title: 'Full Building / Commercial Gym',
+    subtitle: 'Full Matrix selectorized machines, squat rack, Smith, dumbbells, rig & cardio',
+  },
+  {
+    id: 'bodyweight',
+    title: 'Bodyweight / Hotel Room Only',
+    subtitle: 'Zero machines — 100% floor, mobility, core & bodyweight sessions',
+  },
+];
+
 function derivePlane(
   pattern: MovementPattern,
   orientation: 'horizontal' | 'vertical'
@@ -51,9 +95,16 @@ function derivePlane(
 }
 
 export const MyGymView: React.FC<MyGymViewProps> = ({
-  gymName,
+  gyms,
+  activeGym,
+  defaultGymId,
   equipment,
   exercises,
+  onSelectGym,
+  onSetDefaultGym,
+  onCreateGym,
+  onPromoteTemporaryGym,
+  onDeleteGym,
   onSaveEquipment,
   onSaveExercise,
   onDeleteEquipment,
@@ -70,16 +121,48 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
   const [exCue, setExCue] = useState('');
   const [exOrientation, setExOrientation] = useState<'horizontal' | 'vertical'>('horizontal');
 
+  const [showNewGymModal, setShowNewGymModal] = useState(false);
+  const [newGymTemporary, setNewGymTemporary] = useState(true);
+  const [newGymName, setNewGymName] = useState('');
+  const [newGymTemplate, setNewGymTemplate] = useState<GymTemplateId>('hotel');
+  const [newGymMakeDefault, setNewGymMakeDefault] = useState(false);
+  const [confirmDeleteGym, setConfirmDeleteGym] = useState(false);
+
   useBackGuard(Boolean(editing), () => setEditing(null), { priority: 'modal' });
   useBackGuard(Boolean(addingExerciseFor), () => setAddingExerciseFor(null), {
     priority: 'modal',
   });
+  useBackGuard(showNewGymModal, () => setShowNewGymModal(false), { priority: 'modal' });
+
+  const defaultGym = gyms.find((g) => g.id === defaultGymId) ?? gyms[0];
+  const isDefaultActive = activeGym.id === defaultGymId;
+
+  const openNewGymSheet = (temporary: boolean) => {
+    triggerHaptic(8);
+    setNewGymTemporary(temporary);
+    setNewGymName('');
+    setNewGymTemplate(temporary ? 'hotel' : 'commercial');
+    setNewGymMakeDefault(false);
+    setShowNewGymModal(true);
+  };
+
+  const handleCreateGymSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const fallbackName = newGymTemporary ? 'Hotel Gym' : 'Secondary Gym';
+    await onCreateGym({
+      name: newGymName.trim() || fallbackName,
+      isTemporary: newGymTemporary,
+      template: newGymTemplate,
+      makeDefault: !newGymTemporary && newGymMakeDefault,
+    });
+    setShowNewGymModal(false);
+  };
 
   const openEditor = (item?: Equipment) => {
     const creating = !item;
     const target: Equipment = item ?? {
       id: `eq-${Math.random().toString(36).slice(2, 8)}`,
-      gymId: DEFAULT_GYM_ID,
+      gymId: activeGym.id,
       name: '',
       category: 'machine',
       weightUnit: 'lbs',
@@ -121,6 +204,7 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
     await onSaveEquipment(
       {
         ...editing,
+        gymId: activeGym.id,
         name: editing.name.trim(),
         weightOptions: uniqueWeights,
       },
@@ -148,10 +232,12 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
       id: `ex-${Math.random().toString(36).slice(2, 8)}`,
       name: exName.trim(),
       equipmentId: addingExerciseFor.id,
+      gymId: activeGym.id,
+      createdAt: new Date().toISOString(),
       block,
       pattern: exPattern,
       plane: derivePlane(exPattern, exOrientation),
-      repRange: [8, 12],
+      repRange: [12, 15],
       visualKey: PATTERN_TO_VISUAL[exPattern],
       safetyCues: [
         exCue.trim() || 'Move through a smooth, controlled range of motion.',
@@ -181,7 +267,11 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
         <div>
-          <h1 className="page-title">{gymName}</h1>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+            {isDefaultActive && <span className="badge badge-emerald">Default Gym</span>}
+            {activeGym.isTemporary && <span className="badge badge-amber">Temporary / Hotel Visit</span>}
+          </div>
+          <h1 className="page-title">{activeGym.name}</h1>
           <p className="page-subtitle">
             Add or remove gear anytime — workouts adapt automatically offline.
           </p>
@@ -189,15 +279,173 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
         <button
           type="button"
           className="btn btn-secondary"
-          style={{ padding: '10px 14px', fontSize: '0.86rem' }}
+          style={{ padding: '10px 14px', fontSize: '0.86rem', flexShrink: 0 }}
           onClick={() => openEditor()}
         >
           <Plus size={16} /> Add
         </button>
       </div>
 
+      {/* Multi-Gym & Temporary Hotel Gym Switcher Card */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <span className="section-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Building2 size={14} /> Your Gyms &amp; Travel Visits
+          </span>
+          <div style={{ display: 'flex', gap: 4 }}>
+            <button
+              type="button"
+              className="btn-ghost"
+              style={{ color: 'var(--accent-emerald-bright)' }}
+              onClick={() => openNewGymSheet(true)}
+            >
+              <Luggage size={14} /> + Hotel / Temp
+            </button>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => openNewGymSheet(false)}
+            >
+              <Plus size={14} /> Saved Gym
+            </button>
+          </div>
+        </div>
+
+        <div className="focus-pills" role="group" aria-label="Select active gym">
+          {gyms.map((g) => {
+            const isSelected = g.id === activeGym.id;
+            const isDef = g.id === defaultGymId;
+            return (
+              <button
+                key={g.id}
+                type="button"
+                className={`focus-pill ${isSelected ? 'active' : ''}`}
+                aria-pressed={isSelected}
+                onClick={() => {
+                  triggerHaptic(8);
+                  setConfirmDeleteGym(false);
+                  void onSelectGym(g.id);
+                }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                {isSelected && <Check size={13} />}
+                <span>{g.name}</span>
+                {isDef && (
+                  <span style={{ fontSize: '0.68rem', opacity: 0.85 }}>· Default</span>
+                )}
+                {g.isTemporary && (
+                  <span style={{ fontSize: '0.68rem', color: '#fbbf24' }}>· Temp</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Contextual Controls for Temporary or Secondary Gyms */}
+        {activeGym.isTemporary ? (
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              paddingTop: 10,
+              borderTop: '1px solid var(--border-hairline)',
+            }}
+          >
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ minHeight: 38, padding: '6px 12px', fontSize: '0.8rem' }}
+              onClick={() => void onSelectGym(defaultGym.id)}
+            >
+              Back to {defaultGym.name}
+            </button>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => void onPromoteTemporaryGym(activeGym.id)}
+              >
+                Save Permanently
+              </button>
+              <button
+                type="button"
+                className="btn-ghost"
+                style={{ color: '#fda4af' }}
+                onClick={() => void onDeleteGym(activeGym.id)}
+              >
+                End Visit
+              </button>
+            </div>
+          </div>
+        ) : !isDefaultActive ? (
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              paddingTop: 10,
+              borderTop: '1px solid var(--border-hairline)',
+            }}
+          >
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ minHeight: 38, padding: '6px 12px', fontSize: '0.8rem' }}
+              onClick={() => void onSetDefaultGym(activeGym.id)}
+            >
+              <Star size={14} /> Set as Default Gym
+            </button>
+
+            {gyms.length > 1 &&
+              (!confirmDeleteGym ? (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  style={{ color: '#fda4af' }}
+                  onClick={() => setConfirmDeleteGym(true)}
+                >
+                  <Trash2 size={14} /> Remove Gym
+                </button>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span className="exercise-meta" style={{ color: '#fda4af' }}>
+                    Remove gym? (History kept)
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={() => setConfirmDeleteGym(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    style={{ minHeight: 34, padding: '4px 10px', fontSize: '0.78rem' }}
+                    onClick={async () => {
+                      setConfirmDeleteGym(false);
+                      await onDeleteGym(activeGym.id);
+                    }}
+                  >
+                    Confirm
+                  </button>
+                </div>
+              ))}
+          </div>
+        ) : null}
+      </div>
+
       {equipment.map((item) => {
-        const linkedCount = exercises.filter((ex) => ex.equipmentId === item.id).length;
+        const isFloorMat =
+          item.id === 'eq-mat' || (item.category === 'bodyweight' && /mat|floor/i.test(item.name));
+        const linkedCount = exercises.filter(
+          (ex) => ex.equipmentId === item.id || (isFloorMat && ex.equipmentId === 'eq-mat')
+        ).length;
 
         return (
           <div
@@ -275,6 +523,144 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
           </div>
         );
       })}
+
+      {/* Create Saved Gym or Temporary / Hotel Gym Sheet */}
+      {showNewGymModal && (
+        <div className="modal-backdrop" onClick={() => setShowNewGymModal(false)}>
+          <form
+            className="modal-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Add Gym or Temporary Visit"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleCreateGymSubmit}
+            style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+          >
+            <div className="sheet-handle" />
+            <div className="card-header" style={{ marginBottom: 0 }}>
+              <h2 style={{ margin: 0, fontSize: '1.08rem' }}>
+                {newGymTemporary ? 'Attend Temporary / Hotel Gym' : 'Save a New Gym'}
+              </h2>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setShowNewGymModal(false)}
+                aria-label="Close new gym modal"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="segmented-control" style={{ gridTemplateColumns: '1fr 1fr' }} role="radiogroup" aria-label="Gym persistence mode">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={newGymTemporary}
+                className={`segment-btn ${newGymTemporary ? 'active' : ''}`}
+                style={{ fontSize: '0.83rem' }}
+                onClick={() => {
+                  setNewGymTemporary(true);
+                  setNewGymTemplate('hotel');
+                }}
+              >
+                Temporary / Hotel
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!newGymTemporary}
+                className={`segment-btn ${!newGymTemporary ? 'active' : ''}`}
+                style={{ fontSize: '0.83rem' }}
+                onClick={() => setNewGymTemporary(false)}
+              >
+                Saved Gym
+              </button>
+            </div>
+
+            <div>
+              <label className="section-label" style={{ display: 'block', marginBottom: 6 }} htmlFor="new-gym-name">
+                Gym Name
+              </label>
+              <input
+                id="new-gym-name"
+                className="input-field"
+                value={newGymName}
+                onChange={(e) => setNewGymName(e.target.value)}
+                placeholder={
+                  newGymTemporary
+                    ? 'e.g., Marriott Hotel Gym'
+                    : 'e.g., Office Gym or Downtown Club'
+                }
+              />
+              {newGymTemporary && (
+                <div className="exercise-meta" style={{ marginTop: 4 }}>
+                  Keeps <strong>{defaultGym.name}</strong> as your Default Gym while tracking workouts at this location.
+                </div>
+              )}
+            </div>
+
+            <div>
+              <div className="section-label" style={{ marginBottom: 6 }}>
+                Starting Equipment Template
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {GYM_TEMPLATES.map((tmpl) => {
+                  const active = newGymTemplate === tmpl.id;
+                  return (
+                    <button
+                      key={tmpl.id}
+                      type="button"
+                      onClick={() => setNewGymTemplate(tmpl.id)}
+                      style={{
+                        textAlign: 'left',
+                        padding: '10px 12px',
+                        borderRadius: 'var(--radius-md)',
+                        border: active
+                          ? '1px solid rgba(16, 185, 129, 0.5)'
+                          : '1px solid var(--border-hairline)',
+                        background: active ? 'var(--accent-emerald-soft)' : 'var(--bg-base)',
+                        color: 'var(--text-primary)',
+                        cursor: 'pointer',
+                        fontFamily: 'var(--font-sans)',
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>{tmpl.title}</div>
+                      <div style={{ fontSize: '0.77rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                        {tmpl.subtitle}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {!newGymTemporary && (
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  fontSize: '0.86rem',
+                  color: 'var(--text-secondary)',
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={newGymMakeDefault}
+                  onChange={(e) => setNewGymMakeDefault(e.target.checked)}
+                  style={{ width: 18, height: 18, accentColor: 'var(--accent-emerald)' }}
+                />
+                <span>Make this my Default Gym</span>
+              </label>
+            )}
+
+            <button type="submit" className="btn btn-primary">
+              {newGymTemporary ? 'Start Hotel / Temp Visit' : 'Save & Switch to Gym'}
+            </button>
+          </form>
+        </div>
+      )}
 
       {/* Equipment Editor / Preset Picker Modal */}
       {editing && (
@@ -422,10 +808,10 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
                 <button
                   type="button"
                   className="btn-ghost"
-                  style={{ color: '#fda4af', alignSelf: 'center' }}
+                  style={{ alignSelf: 'center', color: 'var(--accent-rose)' }}
                   onClick={() => setConfirmDelete(true)}
                 >
-                  <Trash2 size={14} /> Remove this machine
+                  <Trash2 size={14} /> Remove from My Gym
                 </button>
               ) : (
                 <div

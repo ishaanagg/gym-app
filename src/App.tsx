@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BarChart3, Dumbbell, Flame, Settings as SettingsIcon } from 'lucide-react';
 import { MyGymView } from './components/MyGymView';
 import { OnboardingView } from './components/OnboardingView';
@@ -6,8 +6,16 @@ import { ProgressView } from './components/ProgressView';
 import { SettingsView } from './components/SettingsView';
 import { TodayView } from './components/TodayView';
 import { WorkoutPlayer } from './components/WorkoutPlayer';
-import { buildExercisesForEquipment } from './data/knowledgeBase';
-import { DEFAULT_SETTINGS, storageRepo } from './db/storage';
+import { DEFAULT_GYM_ID } from './data/defaultInventory';
+import {
+  buildExercisesForEquipment,
+  createGymEquipmentFromTemplate,
+} from './data/knowledgeBase';
+import {
+  buildExerciseLogsFromSession,
+  DEFAULT_SETTINGS,
+  storageRepo,
+} from './db/storage';
 import {
   buildPlannedExercise,
   computeUpdatedProgress,
@@ -21,6 +29,8 @@ import type {
   Equipment,
   Exercise,
   ExerciseProgress,
+  GymProfile,
+  GymTemplateId,
   SessionDuration,
   SessionIntensity,
   TargetArea,
@@ -31,6 +41,19 @@ import { triggerHaptic } from './utils/ux';
 
 type Tab = 'today' | 'progress' | 'gym' | 'settings';
 
+function scopeCatalogToGym(
+  gymId: string,
+  allEquipment: Equipment[],
+  allExercises: Exercise[]
+): { gymEq: Equipment[]; gymEx: Exercise[] } {
+  const gymEq = allEquipment.filter((e) => e.gymId === gymId);
+  const gymEqIds = new Set(gymEq.map((e) => e.id));
+  const gymEx = allExercises.filter(
+    (ex) => gymEqIds.has(ex.equipmentId) || ex.equipmentId === 'eq-mat'
+  );
+  return { gymEq, gymEx };
+}
+
 export function App() {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<Tab>('today');
@@ -38,6 +61,7 @@ export function App() {
   const [intensity, setIntensity] = useState<SessionIntensity>('medium');
   const [targets, setTargets] = useState<TargetArea[]>([]);
 
+  const [gyms, setGyms] = useState<GymProfile[]>([]);
   const [equipment, setEquipment] = useState<Equipment[]>([]);
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [sessions, setSessions] = useState<WorkoutSession[]>([]);
@@ -48,6 +72,30 @@ export function App() {
   const [inProgressSession, setInProgressSession] = useState<WorkoutSession | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
 
+  const defaultGymId = settings.defaultGymId ?? DEFAULT_GYM_ID;
+  const activeGymId = settings.activeGymId ?? defaultGymId;
+
+  const activeGym: GymProfile = useMemo(() => {
+    return (
+      gyms.find((g) => g.id === activeGymId) ??
+      gyms[0] ?? {
+        id: DEFAULT_GYM_ID,
+        name: settings.gymName || 'My Building Gym',
+        isTemporary: false,
+        createdAt: '',
+      }
+    );
+  }, [gyms, activeGymId, settings.gymName]);
+
+  const defaultGym: GymProfile = useMemo(() => {
+    return gyms.find((g) => g.id === defaultGymId) ?? gyms[0] ?? activeGym;
+  }, [gyms, defaultGymId, activeGym]);
+
+  const { gymEq: activeEquipment, gymEx: activeExercises } = useMemo(
+    () => scopeCatalogToGym(activeGym.id, equipment, exercises),
+    [activeGym.id, equipment, exercises]
+  );
+
   const applyLoadedState = useCallback(
     (data: Awaited<ReturnType<typeof storageRepo.initializeAndLoad>>) => {
       const alreadyActive =
@@ -56,6 +104,17 @@ export function App() {
         Boolean(data.settings.userName) ||
         data.settings.gymName !== 'My Building Gym';
 
+      const resolvedActiveGymId =
+        data.settings.activeGymId ?? data.settings.defaultGymId ?? DEFAULT_GYM_ID;
+      const resolvedGym =
+        data.gyms.find((g) => g.id === resolvedActiveGymId) ?? data.gyms[0];
+      const { gymEq, gymEx } = scopeCatalogToGym(
+        resolvedGym.id,
+        data.equipment,
+        data.exercises
+      );
+
+      setGyms(data.gyms);
       setEquipment(data.equipment);
       setExercises(data.exercises);
       setSessions(data.sessions);
@@ -65,13 +124,19 @@ export function App() {
       setPlannedSession(
         generateWorkoutSession(
           30,
-          data.equipment,
-          data.exercises,
+          gymEq,
+          gymEx,
           data.sessions,
           data.progress,
           Math.random,
           () => new Date(),
-          { targets: [], intensity: 'medium' }
+          {
+            targets: [],
+            intensity: 'medium',
+            gymId: resolvedGym.id,
+            gymName: resolvedGym.name,
+            isTemporaryGym: Boolean(resolvedGym.isTemporary),
+          }
         )
       );
       setLoading(false);
@@ -98,19 +163,27 @@ export function App() {
     nextDuration: SessionDuration,
     nextTargets: TargetArea[],
     nextIntensity: SessionIntensity,
-    eqList = equipment,
-    exList = exercises
+    eqAll = equipment,
+    exAll = exercises,
+    targetGym: GymProfile = activeGym
   ) => {
+    const { gymEq, gymEx } = scopeCatalogToGym(targetGym.id, eqAll, exAll);
     setPlannedSession(
       generateWorkoutSession(
         nextDuration,
-        eqList,
-        exList,
+        gymEq,
+        gymEx,
         sessions,
         progress,
         Math.random,
         () => new Date(),
-        { targets: nextTargets, intensity: nextIntensity }
+        {
+          targets: nextTargets,
+          intensity: nextIntensity,
+          gymId: targetGym.id,
+          gymName: targetGym.name,
+          isTemporaryGym: Boolean(targetGym.isTemporary),
+        }
       )
     );
   };
@@ -159,14 +232,17 @@ export function App() {
           ...b,
           exercises: b.exercises.map((pe) => {
             if (pe.instanceId !== instanceId) return pe;
-            return buildPlannedExercise(
-              newExercise,
-              eqMap,
-              progress,
-              pe.sets.length,
-              Math.random,
-              activeIntensity
-            );
+            return {
+              ...buildPlannedExercise(
+                newExercise,
+                eqMap,
+                progress,
+                pe.sets.length,
+                Math.random,
+                activeIntensity
+              ),
+              gymId: plannedSession.gymId,
+            };
           }),
         };
       }),
@@ -201,7 +277,15 @@ export function App() {
 
   const handleStartWorkout = async () => {
     if (!plannedSession) return;
-    const started: WorkoutSession = { ...plannedSession, status: 'in_progress' };
+    const nowIso = new Date().toISOString();
+    const started: WorkoutSession = {
+      ...plannedSession,
+      gymId: activeGym.id,
+      gymName: activeGym.name,
+      isTemporaryGym: Boolean(activeGym.isTemporary),
+      status: 'in_progress',
+      startedAt: plannedSession.startedAt ?? nowIso,
+    };
     setPlannedSession(started);
     setInProgressSession(started);
     setIsPlaying(true);
@@ -228,9 +312,24 @@ export function App() {
   };
 
   const handleFinishWorkout = async (completed: WorkoutSession) => {
-    const finalized: WorkoutSession = { ...completed, status: 'completed' };
+    const completedIso = completed.completedAt ?? new Date().toISOString();
+    const sessionGym = gyms.find((g) => g.id === completed.gymId) ?? activeGym;
+
+    const finalized: WorkoutSession = {
+      ...completed,
+      gymId: sessionGym.id,
+      gymName: completed.gymName ?? sessionGym.name,
+      isTemporaryGym: completed.isTemporaryGym ?? Boolean(sessionGym.isTemporary),
+      status: 'completed',
+      startedAt: completed.startedAt ?? completed.createdAt,
+      completedAt: completedIso,
+    };
     await storageRepo.saveWorkoutSession(finalized);
     await storageRepo.saveActiveSession(null);
+
+    const updatedGym: GymProfile = { ...sessionGym, lastUsedAt: completedIso };
+    await storageRepo.saveGym(updatedGym);
+    setGyms((prev) => prev.map((g) => (g.id === updatedGym.id ? updatedGym : g)));
 
     const isLightSession = finalized.intensity === 'light';
     const updatedProgress = { ...progress };
@@ -243,6 +342,9 @@ export function App() {
         const nextEntry = computeUpdatedProgress(pe, pe.effort ?? 'just_right');
         const prevEntry = updatedProgress[pe.exerciseId];
         nextEntry.totalSessions = (prevEntry?.totalSessions ?? 0) + 1;
+        nextEntry.updatedAt = pe.completedAt ?? completedIso;
+        nextEntry.lastGymId = finalized.gymId;
+        nextEntry.lastGymName = finalized.gymName;
 
         // Safeguard: deliberate Light recovery days never overwrite a higher normal working weight downward
         if (isLightSession && prevEntry && prevEntry.currentWeight > nextEntry.currentWeight) {
@@ -255,6 +357,16 @@ export function App() {
         await storageRepo.saveExerciseProgress(nextEntry);
       }
     }
+
+    const exMap = new Map(exercises.map((e) => [e.id, e]));
+    const eqMap = new Map(equipment.map((e) => [e.id, e]));
+    const sessionLogs = buildExerciseLogsFromSession(
+      finalized,
+      exMap,
+      eqMap,
+      finalized.gymName ?? sessionGym.name
+    );
+    await storageRepo.saveExerciseLogs(sessionLogs);
 
     const nextSessions = [finalized, ...sessions];
     setSessions(nextSessions);
@@ -273,8 +385,125 @@ export function App() {
   };
 
   const handleSaveSettings = async (next: AppSettings) => {
+    const resolvedGymId = next.activeGymId ?? settings.activeGymId ?? defaultGymId;
+    const currentGym = gyms.find((g) => g.id === resolvedGymId);
+    if (currentGym && next.gymName && next.gymName !== currentGym.name) {
+      const renamed: GymProfile = { ...currentGym, name: next.gymName };
+      await storageRepo.saveGym(renamed);
+      setGyms((prev) => prev.map((g) => (g.id === renamed.id ? renamed : g)));
+    }
     setSettings(next);
     await storageRepo.saveSettings(next);
+  };
+
+  const handleSelectGym = async (gymId: string) => {
+    const targetGym = gyms.find((g) => g.id === gymId);
+    if (!targetGym) return;
+    const nextSettings: AppSettings = {
+      ...settings,
+      activeGymId: targetGym.id,
+      gymName: targetGym.name,
+    };
+    setSettings(nextSettings);
+    await storageRepo.saveSettings(nextSettings);
+    rebuildPlan(duration, targets, intensity, equipment, exercises, targetGym);
+  };
+
+  const handleSetDefaultGym = async (gymId: string) => {
+    const targetGym = gyms.find((g) => g.id === gymId);
+    if (!targetGym) return;
+    const permanentGym: GymProfile = { ...targetGym, isTemporary: false };
+    await storageRepo.saveGym(permanentGym);
+    setGyms((prev) => prev.map((g) => (g.id === gymId ? permanentGym : g)));
+
+    const nextSettings: AppSettings = {
+      ...settings,
+      defaultGymId: gymId,
+      activeGymId: gymId,
+      gymName: permanentGym.name,
+    };
+    setSettings(nextSettings);
+    await storageRepo.saveSettings(nextSettings);
+  };
+
+  const handleCreateGym = async (opts: {
+    name: string;
+    isTemporary: boolean;
+    template: GymTemplateId;
+    makeDefault: boolean;
+  }) => {
+    const nowIso = new Date().toISOString();
+    const newGymId = `gym-${Math.random().toString(36).slice(2, 8)}`;
+    const newGym: GymProfile = {
+      id: newGymId,
+      name: opts.name,
+      isTemporary: opts.isTemporary,
+      createdAt: nowIso,
+      lastUsedAt: nowIso,
+    };
+
+    const { equipment: seededEq, exercises: seededEx } = createGymEquipmentFromTemplate(
+      newGymId,
+      opts.template,
+      nowIso
+    );
+
+    await storageRepo.saveGym(newGym);
+    await Promise.all(seededEq.map((eq) => storageRepo.saveEquipment(eq)));
+    await Promise.all(seededEx.map((ex) => storageRepo.saveExercise(ex)));
+
+    const nextGyms = [...gyms, newGym];
+    const nextEquipment = [...equipment, ...seededEq];
+    const nextExercises = [...exercises, ...seededEx];
+    const nextDefaultGymId = opts.makeDefault && !opts.isTemporary ? newGymId : defaultGymId;
+
+    const nextSettings: AppSettings = {
+      ...settings,
+      defaultGymId: nextDefaultGymId,
+      activeGymId: newGymId,
+      gymName: newGym.name,
+    };
+
+    setGyms(nextGyms);
+    setEquipment(nextEquipment);
+    setExercises(nextExercises);
+    setSettings(nextSettings);
+    await storageRepo.saveSettings(nextSettings);
+    rebuildPlan(duration, targets, intensity, nextEquipment, nextExercises, newGym);
+  };
+
+  const handlePromoteTemporaryGym = async (gymId: string) => {
+    const targetGym = gyms.find((g) => g.id === gymId);
+    if (!targetGym) return;
+    const promoted: GymProfile = { ...targetGym, isTemporary: false };
+    await storageRepo.saveGym(promoted);
+    setGyms((prev) => prev.map((g) => (g.id === gymId ? promoted : g)));
+  };
+
+  const handleDeleteGym = async (gymId: string) => {
+    if (gyms.length <= 1) return;
+    await storageRepo.deleteGym(gymId);
+
+    const remainingGyms = gyms.filter((g) => g.id !== gymId);
+    const fallbackGym =
+      remainingGyms.find((g) => g.id === defaultGymId) ??
+      remainingGyms.find((g) => !g.isTemporary) ??
+      remainingGyms[0];
+
+    const data = await storageRepo.initializeAndLoad();
+    const nextSettings: AppSettings = {
+      ...settings,
+      defaultGymId: gymId === defaultGymId ? fallbackGym.id : defaultGymId,
+      activeGymId: fallbackGym.id,
+      gymName: fallbackGym.name,
+    };
+    await storageRepo.saveSettings(nextSettings);
+
+    setGyms(remainingGyms);
+    setEquipment(data.equipment);
+    setExercises(data.exercises);
+    setSettings(nextSettings);
+    rebuildPlan(duration, targets, intensity, data.equipment, data.exercises, fallbackGym);
   };
 
   const handleDeleteEquipment = async (id: string) => {
@@ -287,15 +516,16 @@ export function App() {
   };
 
   const handleSaveEquipment = async (item: Equipment, archetypeId?: string) => {
-    await storageRepo.saveEquipment(item);
-    const exists = equipment.some((e) => e.id === item.id);
+    const scopedItem: Equipment = { ...item, gymId: item.gymId || activeGym.id };
+    await storageRepo.saveEquipment(scopedItem);
+    const exists = equipment.some((e) => e.id === scopedItem.id);
     const nextEq = exists
-      ? equipment.map((e) => (e.id === item.id ? item : e))
-      : [...equipment, item];
+      ? equipment.map((e) => (e.id === scopedItem.id ? scopedItem : e))
+      : [...equipment, scopedItem];
 
     let nextExercises = exercises;
     if (!exists) {
-      const autoExercises = buildExercisesForEquipment(item, exercises, archetypeId);
+      const autoExercises = buildExercisesForEquipment(scopedItem, exercises, archetypeId);
       if (autoExercises.length > 0) {
         await Promise.all(autoExercises.map((ex) => storageRepo.saveExercise(ex)));
         nextExercises = [...exercises, ...autoExercises];
@@ -308,8 +538,13 @@ export function App() {
   };
 
   const handleSaveExercise = async (ex: Exercise) => {
-    await storageRepo.saveExercise(ex);
-    const nextExercises = [...exercises, ex];
+    const stamped: Exercise = {
+      ...ex,
+      gymId: ex.gymId ?? activeGym.id,
+      createdAt: ex.createdAt ?? new Date().toISOString(),
+    };
+    await storageRepo.saveExercise(stamped);
+    const nextExercises = [...exercises, stamped];
     setExercises(nextExercises);
     rebuildPlan(duration, targets, intensity, equipment, nextExercises);
   };
@@ -343,6 +578,12 @@ export function App() {
     { priority: 'tab' }
   );
 
+  // Scope WorkoutPlayer equipment & exercises to the session's gym so resumed workouts match their gym
+  const playerGymScope = useMemo(() => {
+    const sGymId = plannedSession?.gymId ?? activeGym.id;
+    return scopeCatalogToGym(sGymId, equipment, exercises);
+  }, [plannedSession?.gymId, activeGym.id, equipment, exercises]);
+
   return (
     <div className={`app-shell ${hideChrome ? 'playing' : ''} ${isPlaying ? 'workout-lock' : ''}`}>
       {!hideChrome && (
@@ -355,9 +596,10 @@ export function App() {
                 type="button"
                 className="brand-sub-btn"
                 onClick={() => switchTab('gym')}
-                title="Customize your gym"
+                title="Switch or customize your gym"
               >
-                {settings.gymName} ›
+                {activeGym.name}
+                {activeGym.isTemporary ? ' (Temp)' : ''} ›
               </button>
             </div>
           </div>
@@ -382,8 +624,8 @@ export function App() {
         ) : isPlaying ? (
           <WorkoutPlayer
             session={plannedSession}
-            equipment={equipment}
-            exercises={exercises}
+            equipment={playerGymScope.gymEq}
+            exercises={playerGymScope.gymEx}
             recentSessions={sessions}
             progress={progress}
             soundEnabled={settings.soundEnabled !== false}
@@ -412,8 +654,13 @@ export function App() {
             session={plannedSession}
             inProgressSession={inProgressSession}
             recentSessions={sessions}
-            equipment={equipment}
-            exercises={exercises}
+            equipment={activeEquipment}
+            exercises={activeExercises}
+            activeGym={activeGym}
+            defaultGym={defaultGym}
+            onSwitchToDefaultGym={() => {
+              void handleSelectGym(defaultGym.id);
+            }}
             onRegenerate={handleRegenerate}
             onSwapExercise={handleSwapExercise}
             onAddExercise={(ex) => {
@@ -439,9 +686,16 @@ export function App() {
           />
         ) : (
           <MyGymView
-            gymName={settings.gymName}
-            equipment={equipment}
-            exercises={exercises}
+            gyms={gyms}
+            activeGym={activeGym}
+            defaultGymId={defaultGym.id}
+            equipment={activeEquipment}
+            exercises={activeExercises}
+            onSelectGym={handleSelectGym}
+            onSetDefaultGym={handleSetDefaultGym}
+            onCreateGym={handleCreateGym}
+            onPromoteTemporaryGym={handlePromoteTemporaryGym}
+            onDeleteGym={handleDeleteGym}
             onSaveEquipment={handleSaveEquipment}
             onSaveExercise={handleSaveExercise}
             onDeleteEquipment={handleDeleteEquipment}

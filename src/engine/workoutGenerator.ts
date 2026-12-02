@@ -258,9 +258,12 @@ export function generateWorkoutSession(
     equipmentList.filter((e) => e.isAvailable).map((e) => e.id)
   );
 
-  // Floor bodyweight movements ('eq-mat') remain available as an ultimate safety net even if
-  // every machine in My Gym was removed, unless explicitly toggled off while other gear exists.
-  const matExplicitlyOff = equipmentList.some((e) => e.id === 'eq-mat' && !e.isAvailable);
+  // Floor bodyweight movements ('eq-mat') remain available across any gym as an ultimate safety net,
+  // unless that gym's floor/mat item was explicitly toggled off while other gear exists.
+  const matItems = equipmentList.filter(
+    (e) => e.id === 'eq-mat' || (e.category === 'bodyweight' && /mat|floor/i.test(e.name))
+  );
+  const matExplicitlyOff = matItems.length > 0 && matItems.every((e) => !e.isAvailable);
   const eligibleExercises = exerciseList.filter(
     (ex) =>
       availableEquipmentIds.has(ex.equipmentId) ||
@@ -525,9 +528,13 @@ export function generateWorkoutSession(
     });
   }
 
+  const resolvedGymId = options?.gymId ?? equipmentList[0]?.gymId ?? DEFAULT_GYM_ID;
+
   return {
     id: uid('session', rng),
-    gymId: DEFAULT_GYM_ID,
+    gymId: resolvedGymId,
+    ...(options?.gymName ? { gymName: options.gymName } : {}),
+    ...(options?.isTemporaryGym !== undefined ? { isTemporaryGym: options.isTemporaryGym } : {}),
     status: 'planned',
     createdAt: now().toISOString(),
     durationMin,

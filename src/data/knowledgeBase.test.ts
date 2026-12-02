@@ -3,7 +3,11 @@ import { generateWorkoutSession } from '../engine/workoutGenerator';
 import type { Equipment } from '../types/gym';
 import { DEFAULT_EXERCISES } from './defaultExercises';
 import { DEFAULT_EQUIPMENT, DEFAULT_GYM_ID } from './defaultInventory';
-import { buildExercisesForEquipment, inferArchetypeFromName } from './knowledgeBase';
+import {
+  buildExercisesForEquipment,
+  createGymEquipmentFromTemplate,
+  inferArchetypeFromName,
+} from './knowledgeBase';
 
 const rng0 = () => 0;
 const fixedNow = () => new Date('2026-11-26T12:00:00Z');
@@ -110,4 +114,46 @@ describe('offline equipment knowledge base & adaptive resilience', () => {
     expect(['ex-worlds-greatest', 'ex-squat-to-stand']).toContain(legWarmupId);
     expect(['ex-hip-flexor-stretch', 'ex-figure-four-stretch']).toContain(legStretchId);
   });
+
+  it('scaffolds complete 5-block workouts offline for hotel, commercial, and bodyweight gym templates', () => {
+    const sharedMatExercises = DEFAULT_EXERCISES.filter((e) => e.equipmentId === 'eq-mat');
+    const stamp = '2026-12-02T12:00:00.000Z';
+
+    for (const template of ['hotel', 'commercial', 'bodyweight'] as const) {
+      const gymId = `gym-${template}`;
+      const { equipment, exercises } = createGymEquipmentFromTemplate(gymId, template, stamp);
+
+      expect(equipment.length).toBeGreaterThanOrEqual(1);
+      expect(equipment.every((eq) => eq.gymId === gymId)).toBe(true);
+      expect(exercises.every((ex) => ex.gymId === gymId && ex.createdAt === stamp)).toBe(true);
+
+      const session = generateWorkoutSession(
+        30,
+        equipment,
+        [...sharedMatExercises, ...exercises],
+        [],
+        {},
+        rng0,
+        fixedNow,
+        {
+          gymId,
+          gymName: `${template} gym`,
+          isTemporaryGym: template === 'hotel',
+        }
+      );
+
+      expect(session.gymId).toBe(gymId);
+      expect(session.gymName).toBe(`${template} gym`);
+      expect(session.isTemporaryGym).toBe(template === 'hotel');
+      expect(session.blocks.map((b) => b.type)).toEqual([
+        'warmup',
+        'strength',
+        'core',
+        'cardio',
+        'stretch',
+      ]);
+      expect(session.blocks.find((b) => b.type === 'strength')!.exercises.length).toBe(4);
+    }
+  });
 });
+

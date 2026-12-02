@@ -540,14 +540,21 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
   const completeSingleSet = (setNumber: number) => {
     if (!currentStep || !currentExercise) return;
     triggerHaptic(12);
-    applyExerciseUpdate((pe) => ({
-      ...pe,
-      sets: pe.sets.map((s) => (s.setNumber === setNumber ? { ...s, completed: true } : s)),
-    }));
-
+    const nowIso = new Date().toISOString();
     const remainingIncomplete = currentStep.planned.sets.filter(
       (s) => s.setNumber !== setNumber && !s.completed
     ).length;
+
+    applyExerciseUpdate((pe) => ({
+      ...pe,
+      gymId: session.gymId,
+      startedAt: pe.startedAt ?? nowIso,
+      ...(remainingIncomplete === 0 ? { completedAt: nowIso } : {}),
+      sets: pe.sets.map((s) =>
+        s.setNumber === setNumber ? { ...s, completed: true, completedAt: nowIso } : s
+      ),
+    }));
+
     if (remainingIncomplete > 0) {
       setRestSeconds(DEFAULT_REST_SECONDS);
     } else {
@@ -595,10 +602,18 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
   const handleRateEffortAndAdvance = (effort: EffortRating) => {
     triggerHaptic(14);
     setRestSeconds(0);
+    const nowIso = new Date().toISOString();
     const updated = applyExerciseUpdate((pe) => ({
       ...pe,
       effort,
-      sets: pe.sets.map((s) => ({ ...s, completed: true })),
+      gymId: session.gymId,
+      startedAt: pe.startedAt ?? nowIso,
+      completedAt: pe.completedAt ?? nowIso,
+      sets: pe.sets.map((s) => ({
+        ...s,
+        completed: true,
+        completedAt: s.completedAt ?? nowIso,
+      })),
     }));
     if (!updated) return;
 
@@ -610,9 +625,13 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
 
   const handleCompleteTimedAndAdvance = () => {
     triggerHaptic(12);
+    const nowIso = new Date().toISOString();
     const updated = applyExerciseUpdate((pe) => ({
       ...pe,
-      sets: pe.sets.map((s) => ({ ...s, completed: true })),
+      gymId: session.gymId,
+      startedAt: pe.startedAt ?? nowIso,
+      completedAt: nowIso,
+      sets: pe.sets.map((s) => ({ ...s, completed: true, completedAt: s.completedAt ?? nowIso })),
     }));
     if (updated) advanceAfterCompletion(updated);
   };
@@ -759,7 +778,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
       <div ref={guideCardRef} className="card player-guide-card">
         <div style={{ flexShrink: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-            <span className="badge badge-slate">{currentEquipment?.name}</span>
+            <span className="badge badge-slate">{currentEquipment?.name ?? 'Mat & Floor Space'}</span>
             {implementHint && <span className="badge badge-emerald">{implementHint}</span>}
             {currentStep.planned.isFirstTime && currentStep.blockType === 'strength' && (
               <span className="badge badge-amber">Start comfortable — we&apos;ll tune from here</span>
@@ -788,9 +807,17 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
             soundEnabled={soundEnabled}
             onCompleteAndAdvance={handleCompleteTimedAndAdvance}
             onMarkCompletedOnly={() => {
+              const nowIso = new Date().toISOString();
               applyExerciseUpdate((pe) => ({
                 ...pe,
-                sets: pe.sets.map((s) => ({ ...s, completed: true })),
+                gymId: session.gymId,
+                startedAt: pe.startedAt ?? nowIso,
+                completedAt: nowIso,
+                sets: pe.sets.map((s) => ({
+                  ...s,
+                  completed: true,
+                  completedAt: s.completedAt ?? nowIso,
+                })),
               }));
             }}
           />

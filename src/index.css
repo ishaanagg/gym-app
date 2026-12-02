@@ -1006,20 +1006,82 @@ button {
   border-color: var(--accent-emerald);
 }
 
-.chip-list {
+/* Grouped Equipment Rows in My Gym */
+.equipment-row {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  transition: opacity 0.16s ease;
 }
 
-.weight-chip {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  padding: 4px 8px;
-  border-radius: 7px;
+.equipment-row:first-child {
+  border-top: none;
+  padding-top: 2px;
+}
+
+.equipment-row:last-child {
+  padding-bottom: 2px;
+}
+
+.equipment-row.is-off {
+  opacity: 0.48;
+}
+
+.equipment-row-main {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  color: inherit;
+  font-family: var(--font-sans);
+  cursor: pointer;
+}
+
+.equipment-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.availability-pill {
+  appearance: none;
+  min-height: 36px;
+  min-width: 58px;
+  padding: 6px 11px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+
+.availability-pill:active {
+  transform: scale(0.95);
+}
+
+.availability-pill.on {
+  background: var(--accent-emerald-soft);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: var(--accent-emerald-bright);
+}
+
+.availability-pill.off {
   background: var(--bg-base);
   border: 1px solid var(--border-hairline);
-  color: var(--text-secondary);
+  color: var(--text-muted);
 }
 
 /* Bottom Sheet Modals */

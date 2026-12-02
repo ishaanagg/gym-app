@@ -198,5 +198,65 @@ describe('ux helpers', () => {
       'Mobility, cardio, and recovery flow.'
     );
   });
+
+  it('summarizes uniform weight ranges, irregular plate jumps, bodyweight, and cardio cleanly and expands Start/Max/Step ranges', async () => {
+    const { buildWeightsFromRange, detectUniformRange, summarizeEquipmentWeights } = await import('./ux');
+
+    expect(detectUniformRange([15, 30, 45, 60])).toEqual({ min: 15, max: 60, step: 15 });
+    expect(detectUniformRange([45, 55, 65, 95, 135])).toBeNull();
+    expect(detectUniformRange([25])).toBeNull();
+
+    expect(buildWeightsFromRange(5, 25, 5)).toEqual([5, 10, 15, 20, 25]);
+    expect(buildWeightsFromRange(40, 40, 5)).toEqual([40]);
+    expect(buildWeightsFromRange(50, 20, 5)).toEqual([]);
+
+    expect(
+      summarizeEquipmentWeights({
+        category: 'machine',
+        weightUnit: 'lbs',
+        weightOptions: [15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180],
+      })
+    ).toBe('15–180 lbs · 15 lb steps');
+
+    expect(
+      summarizeEquipmentWeights({
+        category: 'free_weight',
+        weightUnit: 'kg',
+        weightOptions: [4, 8, 12, 16, 20],
+      })
+    ).toBe('4–20 kg · 4 kg steps');
+
+    expect(
+      summarizeEquipmentWeights({
+        category: 'free_weight',
+        weightUnit: 'lbs',
+        weightOptions: [45, 55, 65, 95, 135, 185, 225],
+      })
+    ).toBe('45–225 lbs · 7 settings');
+
+    expect(
+      summarizeEquipmentWeights({
+        category: 'free_weight',
+        weightUnit: 'lbs',
+        weightOptions: [45],
+      })
+    ).toBe('45 lbs');
+
+    expect(
+      summarizeEquipmentWeights({
+        category: 'bodyweight',
+        weightUnit: 'lbs',
+        weightOptions: [],
+      })
+    ).toBe('Bodyweight');
+
+    expect(
+      summarizeEquipmentWeights({
+        category: 'cardio',
+        weightUnit: 'lbs',
+        weightOptions: [],
+      })
+    ).toBe('Duration-based');
+  });
 });
 

@@ -116,9 +116,34 @@ describe('SwapModal, MyGymView Advanced Controls, TodayView Actions, and Full Wo
       expect(toggleBtn).toHaveTextContent('On');
     });
 
-    // 2. Link a custom movement (+ Custom Move) with Vertical Upper Push direction
-    const customMoveButtons = screen.getAllByRole('button', { name: /Custom Move/i });
-    await user.click(customMoveButtons[0]);
+    // 2. Open Edit sheet -> test Start/Max/Step Range Builder, personal setup note, and + Custom Move!
+    await user.click(screen.getByRole('button', { name: `Edit ${firstEqName}` }));
+    const editModal = await screen.findByRole('dialog', { name: `Edit ${firstEqName}` });
+
+    // Adjust Max weight from 50 -> 35 via the Range Builder (zero CSV typing!)
+    const maxInput = within(editModal).getByLabelText(/Max \(lbs\)/i);
+    await user.clear(maxInput);
+    await user.type(maxInput, '35');
+    expect(within(editModal).getByText(/5–35 lbs · 5 lb steps/i)).toBeInTheDocument();
+
+    const notesInput = within(editModal).getByPlaceholderText(/Seat setting 4/i);
+    await user.clear(notesInput);
+    await user.type(notesInput, 'Seat pin 5');
+    await user.click(within(editModal).getByRole('button', { name: /Save Equipment/i }));
+
+    expect(await screen.findByText('Seat pin 5')).toBeInTheDocument();
+    expect(screen.getByText('5–35 lbs · 5 lb steps')).toBeInTheDocument();
+
+    // Verify IndexedDB saved exact generated array [5, 10, 15, 20, 25, 30, 35]
+    const savedState = await storageRepo.initializeAndLoad();
+    expect(savedState.equipment.find((e) => e.name === firstEqName)?.weightOptions).toEqual([
+      5, 10, 15, 20, 25, 30, 35,
+    ]);
+
+    // 3. Re-open Edit -> launch "+ Custom Move" with Vertical Upper Push direction
+    await user.click(screen.getByRole('button', { name: `Edit ${firstEqName}` }));
+    const editForMove = await screen.findByRole('dialog', { name: `Edit ${firstEqName}` });
+    await user.click(within(editForMove).getByRole('button', { name: /Custom Move/i }));
 
     const customModal = await screen.findByRole('dialog', { name: /Link Custom Movement/i });
     await user.type(
@@ -133,18 +158,20 @@ describe('SwapModal, MyGymView Advanced Controls, TodayView Actions, and Full Wo
       'Drive overhead without arching ribs'
     );
     await user.click(within(customModal).getByRole('button', { name: /Add Movement/i }));
-    expect(screen.queryByRole('dialog', { name: /Link Custom Movement/i })).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /Link Custom Movement/i })).not.toBeInTheDocument();
+    });
 
-    // 3. Edit an existing machine's notes & weights, then test Remove from My Gym (Cancel + Remove)
-    await user.click(screen.getByRole('button', { name: `Edit ${firstEqName}` }));
-    const editModal = await screen.findByRole('dialog', { name: `Edit ${firstEqName}` });
-    const notesInput = within(editModal).getByPlaceholderText(/Seat setting 4/i);
-    await user.clear(notesInput);
-    await user.type(notesInput, 'Seat pin 5');
-    await user.click(within(editModal).getByRole('button', { name: /Save Equipment/i }));
-    expect(await screen.findByText('Seat pin 5')).toBeInTheDocument();
+    // 4. Edit Olympic Barbell (irregular stack -> opens in Custom Plates mode) & remove first machine
+    const barbellEq = DEFAULT_EQUIPMENT.find((e) => e.id === 'eq-barbell-rack')!;
+    await user.click(screen.getByRole('button', { name: `Edit ${barbellEq.name}` }));
+    const bbModal = await screen.findByRole('dialog', { name: `Edit ${barbellEq.name}` });
+    expect(within(bbModal).getByRole('radio', { name: /Custom Plates/i })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    );
+    await user.click(within(bbModal).getByRole('button', { name: /Close editor/i }));
 
-    // Re-open Edit and remove the machine
     await user.click(screen.getByRole('button', { name: `Edit ${firstEqName}` }));
     const deleteModal = await screen.findByRole('dialog', { name: `Edit ${firstEqName}` });
     await user.click(within(deleteModal).getByRole('button', { name: /Remove from My Gym/i }));

@@ -127,9 +127,10 @@ describe('Kinetic End-to-End User Journeys', () => {
     await user.click(screen.getByRole('button', { name: /Save Equipment/i }));
 
     await waitFor(() => {
-      const kbCard = screen.getByText('Kettlebells').closest('.card') as HTMLElement | null;
-      expect(kbCard).not.toBeNull();
-      expect(within(kbCard!).getByText(/3 movements linked/i)).toBeInTheDocument();
+      const kbRow = screen.getByText('Kettlebells').closest('.equipment-row') as HTMLElement | null;
+      expect(kbRow).not.toBeNull();
+      expect(within(kbRow!).getByText(/10–53 lbs · 8 settings/i)).toBeInTheDocument();
+      expect(within(kbRow!).getByText(/3 movements linked/i)).toBeInTheDocument();
     });
 
     // 2. Run a Light Chest session (prescribes 75 lbs instead of 90 lbs) and verify 90 lbs is protected!

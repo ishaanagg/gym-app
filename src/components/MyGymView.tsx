@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   Building2,
   Check,
-  Dumbbell,
   Edit3,
   Luggage,
   Plus,
@@ -30,7 +29,12 @@ import type {
   WeightUnit,
 } from '../types/gym';
 import { useBackGuard } from '../utils/backNavigation';
-import { triggerHaptic } from '../utils/ux';
+import {
+  buildWeightsFromRange,
+  detectUniformRange,
+  summarizeEquipmentWeights,
+  triggerHaptic,
+} from '../utils/ux';
 
 interface MyGymViewProps {
   gyms: GymProfile[];
@@ -52,6 +56,8 @@ interface MyGymViewProps {
   onSaveExercise: (exercise: Exercise) => Promise<void>;
   onDeleteEquipment: (id: string) => Promise<void>;
 }
+
+type WeightInputMode = 'range' | 'custom' | 'none';
 
 const PATTERN_TO_VISUAL: Record<MovementPattern, VisualKey> = {
   upper_push: 'chest_press',
@@ -83,6 +89,29 @@ const GYM_TEMPLATES: { id: GymTemplateId; title: string; subtitle: string }[] = 
   },
 ];
 
+/**
+ * Factory inventory descriptions that merely restated weight ranges or station titles.
+ * Suppressing these in list view keeps rows calm while surfacing personal user notes (e.g. "Seat pin 5").
+ */
+const BOILERPLATE_FACTORY_NOTES = new Set([
+  '5–50 lb hex pairs + adjustable incline & flat benches',
+  'Multi-angle seat & converging press arm (15 lb stack)',
+  'High-pulley lat bar + low-pulley seated row footplate',
+  'Pin-loaded horizontal sled (20 lb stack increments)',
+  'Dual cam station for quad extensions & seated hamstring curls',
+  '45 lb Olympic bar + 5, 10, 25, 45 lb Matrix plates & spotter arms',
+  'Guided bar + 5, 10, 25, 45 lb Matrix plates & bench',
+  '10–35 lb kettlebells + 10–20 lb slam/medicine balls on rig',
+  'TRX suspension straps, pull-up bar, assist bands, heavy bag & BOSU',
+  'Glass cardio studio with Matrix treadmills, bike & elliptical',
+  'Hanging exercise mats, foam roller & mobility floor space',
+  '5–50 lb pairs + adjustable bench (edit max weight anytime)',
+  'Toggle Off if hotel only has dumbbells',
+  'Treadmill, bike, or elliptical',
+  'Stretching & core floor area',
+  'Bodyweight, hotel room, or travel floor space',
+]);
+
 function derivePlane(
   pattern: MovementPattern,
   orientation: 'horizontal' | 'vertical'
@@ -92,6 +121,14 @@ function derivePlane(
   if (pattern === 'lower_squat') return 'squat';
   if (pattern === 'lower_hinge') return 'hinge';
   return undefined;
+}
+
+function countLinkedExercises(item: Equipment, exercises: Exercise[]): number {
+  const isFloorMat =
+    item.id === 'eq-mat' || (item.category === 'bodyweight' && /mat|floor/i.test(item.name));
+  return exercises.filter(
+    (ex) => ex.equipmentId === item.id || (isFloorMat && ex.equipmentId === 'eq-mat')
+  ).length;
 }
 
 export const MyGymView: React.FC<MyGymViewProps> = ({
@@ -113,6 +150,11 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
   const [isNewEquipment, setIsNewEquipment] = useState(false);
   const [selectedArchetypeId, setSelectedArchetypeId] = useState<string | undefined>(undefined);
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const [weightMode, setWeightMode] = useState<WeightInputMode>('range');
+  const [rangeMin, setRangeMin] = useState('15');
+  const [rangeMax, setRangeMax] = useState('180');
+  const [rangeStep, setRangeStep] = useState('15');
   const [weightsInput, setWeightsInput] = useState('');
 
   const [addingExerciseFor, setAddingExerciseFor] = useState<Equipment | null>(null);
@@ -137,6 +179,34 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
   const defaultGym = gyms.find((g) => g.id === defaultGymId) ?? gyms[0];
   const isDefaultActive = activeGym.id === defaultGymId;
 
+  const syncWeightFields = (weights: number[], category: EquipmentCategory) => {
+    const clean = Array.from(new Set(weights.filter((w) => w > 0))).sort((a, b) => a - b);
+    if (category === 'cardio' || clean.length === 0) {
+      setWeightMode('none');
+      setRangeMin('15');
+      setRangeMax('150');
+      setRangeStep('15');
+      setWeightsInput('');
+      return;
+    }
+
+    const uniform = detectUniformRange(clean);
+    if (uniform) {
+      setWeightMode('range');
+      setRangeMin(String(uniform.min));
+      setRangeMax(String(uniform.max));
+      setRangeStep(String(uniform.step));
+      setWeightsInput(clean.join(', '));
+      return;
+    }
+
+    setWeightMode('custom');
+    setRangeMin(String(clean[0]));
+    setRangeMax(String(clean[clean.length - 1]));
+    setRangeStep('10');
+    setWeightsInput(clean.join(', '));
+  };
+
   const openNewGymSheet = (temporary: boolean) => {
     triggerHaptic(8);
     setNewGymTemporary(temporary);
@@ -160,21 +230,29 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
 
   const openEditor = (item?: Equipment) => {
     const creating = !item;
-    const target: Equipment = item ?? {
-      id: `eq-${Math.random().toString(36).slice(2, 8)}`,
-      gymId: activeGym.id,
-      name: '',
-      category: 'machine',
-      weightUnit: 'lbs',
-      weightOptions: [15, 30, 45, 60, 75, 90, 105, 120],
-      isAvailable: true,
-      notes: '',
-    };
+    const defaultWeights = [15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180];
+    const target: Equipment = item
+      ? {
+          ...item,
+          notes:
+            item.notes && BOILERPLATE_FACTORY_NOTES.has(item.notes.trim()) ? '' : (item.notes ?? ''),
+        }
+      : {
+          id: `eq-${Math.random().toString(36).slice(2, 8)}`,
+          gymId: activeGym.id,
+          name: '',
+          category: 'machine',
+          weightUnit: 'lbs',
+          weightOptions: defaultWeights,
+          isAvailable: true,
+          notes: '',
+        };
+
     setIsNewEquipment(creating);
     setSelectedArchetypeId(undefined);
     setEditing(target);
     setConfirmDelete(false);
-    setWeightsInput(target.weightOptions.join(', '));
+    syncWeightFields(target.weightOptions, target.category);
   };
 
   const applyPreset = (arch: EquipmentArchetype) => {
@@ -186,26 +264,34 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
       category: arch.category,
       weightOptions: arch.defaultWeightsLbs,
     });
-    setWeightsInput(arch.defaultWeightsLbs.join(', '));
+    syncWeightFields(arch.defaultWeightsLbs, arch.category);
+  };
+
+  const resolveEditedWeights = (category: EquipmentCategory): number[] => {
+    if (category === 'cardio' || weightMode === 'none') return [];
+    if (weightMode === 'range') {
+      return buildWeightsFromRange(Number(rangeMin), Number(rangeMax), Number(rangeStep));
+    }
+    const parsed = weightsInput
+      .split(',')
+      .map((v) => Number(v.trim()))
+      .filter((n) => Number.isFinite(n) && n > 0)
+      .sort((a, b) => a - b);
+    return Array.from(new Set(parsed));
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing || !editing.name.trim()) return;
 
-    const parsedWeights = weightsInput
-      .split(',')
-      .map((v) => Number(v.trim()))
-      .filter((n) => !Number.isNaN(n) && n > 0)
-      .sort((a, b) => a - b);
-
-    const uniqueWeights = Array.from(new Set(parsedWeights));
+    const uniqueWeights = resolveEditedWeights(editing.category);
 
     await onSaveEquipment(
       {
         ...editing,
         gymId: activeGym.id,
         name: editing.name.trim(),
+        notes: editing.notes?.trim() ?? '',
         weightOptions: uniqueWeights,
       },
       isNewEquipment ? selectedArchetypeId : undefined
@@ -253,6 +339,7 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
   };
 
   const toggleAvailable = async (item: Equipment) => {
+    triggerHaptic(8);
     await onSaveEquipment({ ...item, isAvailable: !item.isAvailable });
   };
 
@@ -262,6 +349,23 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
         ? EQUIPMENT_ARCHETYPES.find((a) => a.id === selectedArchetypeId)
         : inferArchetypeFromName(editing.name)
       : undefined;
+
+  const strengthStations = equipment.filter(
+    (item) => item.category === 'machine' || item.category === 'free_weight'
+  );
+  const conditioningStations = equipment.filter(
+    (item) => item.category === 'cardio' || item.category === 'bodyweight'
+  );
+
+  const equipmentSections = [
+    { id: 'strength', title: 'Strength & Free Weights', items: strengthStations },
+    { id: 'conditioning', title: 'Cardio, Rig & Floor', items: conditioningStations },
+  ].filter((sec) => sec.items.length > 0);
+
+  const editingLinkedCount =
+    editing && !isNewEquipment ? countLinkedExercises(editing, exercises) : 0;
+
+  const previewRangeWeights = editing ? resolveEditedWeights(editing.category) : [];
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -273,7 +377,7 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
           </div>
           <h1 className="page-title">{activeGym.name}</h1>
           <p className="page-subtitle">
-            Add or remove gear anytime — workouts adapt automatically offline.
+            Tap any station to adjust weights or seat notes — toggle off if busy or out of order.
           </p>
         </div>
         <button
@@ -440,89 +544,86 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
         ) : null}
       </div>
 
-      {equipment.map((item) => {
-        const isFloorMat =
-          item.id === 'eq-mat' || (item.category === 'bodyweight' && /mat|floor/i.test(item.name));
-        const linkedCount = exercises.filter(
-          (ex) => ex.equipmentId === item.id || (isFloorMat && ex.equipmentId === 'eq-mat')
-        ).length;
-
-        return (
-          <div
-            key={item.id}
-            className="card"
-            style={{ opacity: item.isAvailable ? 1 : 0.52, transition: 'opacity 0.15s ease' }}
-          >
-            <div className="card-header" style={{ marginBottom: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Dumbbell size={16} color="var(--accent-emerald)" />
-                <span style={{ fontWeight: 700, fontSize: '0.98rem' }}>{item.name}</span>
+      {/* Calm Unified Equipment Sheet (Zero Weight-Chip Soup) */}
+      {equipmentSections.length === 0 ? (
+        <div className="card">
+          <p className="page-subtitle">
+            No machines listed right now — workouts automatically adapt to 100% bodyweight &amp; floor
+            movements. Tap <strong>+ Add</strong> anytime to add gear.
+          </p>
+        </div>
+      ) : (
+        <section className="flow-sheet" aria-label="Gym equipment">
+          {equipmentSections.map((section) => (
+            <div key={section.id} className="flow-block">
+              <div className="flow-block-header">
+                <span className="section-label">{section.title}</span>
+                <span className="mono" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                  {section.items.filter((i) => i.isAvailable).length}/{section.items.length} active
+                </span>
               </div>
-              <div style={{ display: 'flex', gap: 4 }}>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => openEditor(item)}
-                  aria-label={`Edit ${item.name}`}
-                >
-                  <Edit3 size={14} /> Edit
-                </button>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => toggleAvailable(item)}
-                  aria-label={`Toggle ${item.name}`}
-                  style={{ color: item.isAvailable ? 'var(--accent-emerald-bright)' : 'var(--text-muted)' }}
-                >
-                  <Power size={14} /> {item.isAvailable ? 'On' : 'Off'}
-                </button>
+
+              <div>
+                {section.items.map((item) => {
+                  const linkedCount = countLinkedExercises(item, exercises);
+                  const weightSummary = summarizeEquipmentWeights(item);
+                  const trimmedNote = item.notes?.trim() ?? '';
+                  const personalNote =
+                    trimmedNote && !BOILERPLATE_FACTORY_NOTES.has(trimmedNote) ? trimmedNote : '';
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={`equipment-row ${item.isAvailable ? '' : 'is-off'}`}
+                    >
+                      <button
+                        type="button"
+                        className="equipment-row-main"
+                        onClick={() => openEditor(item)}
+                      >
+                        <div className="exercise-name">{item.name}</div>
+                        <div className="exercise-meta">
+                          <span className="mono">{weightSummary}</span>
+                          {' · '}
+                          {linkedCount} {linkedCount === 1 ? 'movement' : 'movements'} linked
+                        </div>
+                        {personalNote && (
+                          <div
+                            className="exercise-meta"
+                            style={{ color: 'var(--accent-emerald-bright)', marginTop: 2 }}
+                          >
+                            {personalNote}
+                          </div>
+                        )}
+                      </button>
+
+                      <div className="equipment-row-actions">
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          onClick={() => openEditor(item)}
+                          aria-label={`Edit ${item.name}`}
+                          title={`Edit ${item.name}`}
+                        >
+                          <Edit3 size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          className={`availability-pill ${item.isAvailable ? 'on' : 'off'}`}
+                          onClick={() => void toggleAvailable(item)}
+                          aria-label={`Toggle ${item.name}`}
+                        >
+                          <Power size={13} /> {item.isAvailable ? 'On' : 'Off'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
-
-            {item.notes && (
-              <div className="exercise-meta" style={{ marginBottom: 8 }}>
-                {item.notes}
-              </div>
-            )}
-
-            {item.weightOptions.length > 0 ? (
-              <div className="chip-list" style={{ marginBottom: 10 }}>
-                {item.weightOptions.map((w) => (
-                  <span key={w} className="weight-chip">
-                    {w} {item.weightUnit}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <div style={{ marginBottom: 10 }}>
-                <span className="badge badge-slate">Bodyweight / Duration-based</span>
-              </div>
-            )}
-
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                paddingTop: 8,
-                borderTop: '1px solid var(--border-hairline)',
-              }}
-            >
-              <span className="exercise-meta">
-                {linkedCount} {linkedCount === 1 ? 'movement' : 'movements'} linked
-              </span>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => setAddingExerciseFor(item)}
-                style={{ color: 'var(--accent-emerald-bright)' }}
-              >
-                <Plus size={14} /> Custom Move
-              </button>
-            </div>
-          </div>
-        );
-      })}
+          ))}
+        </section>
+      )}
 
       {/* Create Saved Gym or Temporary / Hotel Gym Sheet */}
       {showNewGymModal && (
@@ -662,7 +763,7 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
         </div>
       )}
 
-      {/* Equipment Editor / Preset Picker Modal */}
+      {/* Equipment Editor / Range Builder Modal */}
       {editing && (
         <div className="modal-backdrop" onClick={() => setEditing(null)}>
           <form
@@ -745,9 +846,15 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
                 <select
                   className="input-field"
                   value={editing.category}
-                  onChange={(e) =>
-                    setEditing({ ...editing, category: e.target.value as EquipmentCategory })
-                  }
+                  onChange={(e) => {
+                    const nextCat = e.target.value as EquipmentCategory;
+                    setEditing({ ...editing, category: nextCat });
+                    if (nextCat === 'cardio' || nextCat === 'bodyweight') {
+                      setWeightMode('none');
+                    } else if (weightMode === 'none') {
+                      setWeightMode('range');
+                    }
+                  }}
                 >
                   <option value="machine">Pin-Loaded Machine</option>
                   <option value="free_weight">Free Weight</option>
@@ -772,24 +879,133 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
               </div>
             </div>
 
-            <div>
-              <label className="section-label" style={{ display: 'block', marginBottom: 6 }}>
-                Exact Weight Plates ({editing.weightUnit}, comma-separated)
-              </label>
-              <input
-                className="input-field mono"
-                value={weightsInput}
-                onChange={(e) => setWeightsInput(e.target.value)}
-                placeholder="15, 30, 45, 60, 75, 90"
-              />
-              <div className="exercise-meta" style={{ marginTop: 4 }}>
-                Leave empty for cardio, bodyweight, TRX, or bands.
+            {/* Weight Setup: Range Builder (Start / Max / Step) vs Custom Plates vs Bodyweight */}
+            {editing.category !== 'cardio' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span className="section-label">Weight Stack</span>
+                  <span className="mono" style={{ fontSize: '0.76rem', color: 'var(--accent-emerald-bright)' }}>
+                    {summarizeEquipmentWeights({
+                      category: editing.category,
+                      weightUnit: editing.weightUnit,
+                      weightOptions: previewRangeWeights,
+                    })}
+                  </span>
+                </div>
+
+                <div
+                  className="segmented-control cols-3"
+                  role="radiogroup"
+                  aria-label="Weight input mode"
+                >
+                  {(
+                    [
+                      { id: 'range', label: 'Range' },
+                      { id: 'custom', label: 'Custom Plates' },
+                      { id: 'none', label: 'No Weights' },
+                    ] as const
+                  ).map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={weightMode === mode.id}
+                      className={`segment-btn ${weightMode === mode.id ? 'active' : ''}`}
+                      style={{ fontSize: '0.8rem', minHeight: 38 }}
+                      onClick={() => {
+                        if (mode.id === 'custom' && !weightsInput.trim() && previewRangeWeights.length > 0) {
+                          setWeightsInput(previewRangeWeights.join(', '));
+                        }
+                        setWeightMode(mode.id);
+                      }}
+                    >
+                      {mode.label}
+                    </button>
+                  ))}
+                </div>
+
+                {weightMode === 'range' && (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+                    <div>
+                      <label
+                        htmlFor="eq-range-min"
+                        className="exercise-meta"
+                        style={{ display: 'block', marginBottom: 4 }}
+                      >
+                        Start ({editing.weightUnit})
+                      </label>
+                      <input
+                        id="eq-range-min"
+                        type="number"
+                        inputMode="decimal"
+                        min={1}
+                        step="any"
+                        className="input-field mono"
+                        value={rangeMin}
+                        onChange={(e) => setRangeMin(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="eq-range-max"
+                        className="exercise-meta"
+                        style={{ display: 'block', marginBottom: 4 }}
+                      >
+                        Max ({editing.weightUnit})
+                      </label>
+                      <input
+                        id="eq-range-max"
+                        type="number"
+                        inputMode="decimal"
+                        min={1}
+                        step="any"
+                        className="input-field mono"
+                        value={rangeMax}
+                        onChange={(e) => setRangeMax(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="eq-range-step"
+                        className="exercise-meta"
+                        style={{ display: 'block', marginBottom: 4 }}
+                      >
+                        Step ({editing.weightUnit})
+                      </label>
+                      <input
+                        id="eq-range-step"
+                        type="number"
+                        inputMode="decimal"
+                        min={0.5}
+                        step="any"
+                        className="input-field mono"
+                        value={rangeStep}
+                        onChange={(e) => setRangeStep(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {weightMode === 'custom' && (
+                  <div>
+                    <input
+                      aria-label={`Custom weight plates (${editing.weightUnit})`}
+                      className="input-field mono"
+                      value={weightsInput}
+                      onChange={(e) => setWeightsInput(e.target.value)}
+                      placeholder="45, 65, 95, 115, 135, 185, 225"
+                    />
+                    <div className="exercise-meta" style={{ marginTop: 4 }}>
+                      Use comma-separated values for non-uniform stacks or barbell plate jumps.
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
+            )}
 
             <div>
               <label className="section-label" style={{ display: 'block', marginBottom: 6 }}>
-                Notes (optional)
+                Personal Setup Note (optional)
               </label>
               <input
                 className="input-field"
@@ -798,6 +1014,36 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
                 placeholder="e.g., Seat setting 4"
               />
             </div>
+
+            {!isNewEquipment && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '8px 12px',
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--bg-base)',
+                  border: '1px solid var(--border-hairline)',
+                }}
+              >
+                <span className="exercise-meta">
+                  {editingLinkedCount} {editingLinkedCount === 1 ? 'movement' : 'movements'} linked
+                </span>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  style={{ color: 'var(--accent-emerald-bright)', minHeight: 34, padding: '4px 8px' }}
+                  onClick={() => {
+                    const target = editing;
+                    setEditing(null);
+                    setAddingExerciseFor(target);
+                  }}
+                >
+                  <Plus size={14} /> Custom Move
+                </button>
+              </div>
+            )}
 
             <button type="submit" className="btn btn-primary">
               Save Equipment

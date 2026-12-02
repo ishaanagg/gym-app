@@ -136,6 +136,70 @@ export function formatRepUnit(exercise: Exercise): string {
   return exercise.repUnit ?? 'reps';
 }
 
+/**
+ * Detects whether a weight array forms a uniform arithmetic progression (e.g. 15, 30, ..., 180).
+ */
+export function detectUniformRange(
+  weightOptions: number[]
+): { min: number; max: number; step: number } | null {
+  const sorted = Array.from(new Set(weightOptions.filter((w) => Number.isFinite(w) && w > 0))).sort(
+    (a, b) => a - b
+  );
+  if (sorted.length < 2) return null;
+  const step = Number((sorted[1] - sorted[0]).toFixed(4));
+  if (step <= 0) return null;
+
+  for (let i = 2; i < sorted.length; i++) {
+    if (Math.abs(sorted[i] - sorted[i - 1] - step) > 1e-3) {
+      return null;
+    }
+  }
+  return { min: sorted[0], max: sorted[sorted.length - 1], step };
+}
+
+/**
+ * Expands a Start / Max / Step range into clean ascending weight options (capped at 100 steps).
+ */
+export function buildWeightsFromRange(min: number, max: number, step: number): number[] {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || !Number.isFinite(step)) return [];
+  if (min <= 0 || step <= 0 || max < min) return min > 0 && max === min ? [min] : [];
+
+  const result: number[] = [];
+  let current = min;
+  while (current <= max + 1e-4 && result.length < 100) {
+    result.push(Number(current.toFixed(2)));
+    current += step;
+  }
+  return result;
+}
+
+/**
+ * Summarizes an equipment weight array in one calm human phrase instead of 15+ raw database chips
+ * (e.g. "15–180 lbs · 15 lb steps", "45–225 lbs · 13 settings", "Bodyweight", or "Duration-based").
+ */
+export function summarizeEquipmentWeights(
+  item: Pick<Equipment, 'category' | 'weightUnit' | 'weightOptions'>
+): string {
+  const weights = Array.from(
+    new Set(item.weightOptions.filter((w) => Number.isFinite(w) && w > 0))
+  ).sort((a, b) => a - b);
+
+  if (weights.length === 0) {
+    return item.category === 'cardio' ? 'Duration-based' : 'Bodyweight';
+  }
+  if (weights.length === 1) {
+    return `${weights[0]} ${item.weightUnit}`;
+  }
+
+  const uniform = detectUniformRange(weights);
+  const stepUnit = item.weightUnit === 'lbs' ? 'lb' : 'kg';
+  if (uniform) {
+    return `${uniform.min}–${uniform.max} ${item.weightUnit} · ${uniform.step} ${stepUnit} steps`;
+  }
+
+  return `${weights[0]}–${weights[weights.length - 1]} ${item.weightUnit} · ${weights.length} settings`;
+}
+
 const PLANE_SHORT_LABEL: Record<MovementPlane, string> = {
   horizontal_push: 'Chest Push',
   vertical_push: 'Overhead Push',

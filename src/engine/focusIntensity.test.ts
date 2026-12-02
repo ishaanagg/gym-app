@@ -98,7 +98,7 @@ describe('offline macro focus & intensity algorithm', () => {
       'ex-machine-chest-press': {
         exerciseId: 'ex-machine-chest-press',
         currentWeight: 60, // plates: 15, 30, 45, 60, 75...
-        lastReps: 10,
+        lastReps: 13,
         lastEffort: 'just_right',
         isCalibrated: false,
         source: 'logged',
@@ -143,20 +143,20 @@ describe('offline macro focus & intensity algorithm', () => {
         .find((b) => b.type === 'strength')!
         .exercises.find((e) => e.exerciseId === 'ex-machine-chest-press')!;
 
-    // Light: steps down 1 plate (60 -> 45 lbs), 2 sets, minReps (8)
+    // Light: steps down 1 plate (60 -> 45 lbs), 2 sets, minReps (12)
     expect(getChest(light).sets.length).toBe(2);
     expect(getChest(light).sets[0].targetWeight).toBe(45);
-    expect(getChest(light).sets[0].targetReps).toBe(8);
+    expect(getChest(light).sets[0].targetReps).toBe(12);
 
-    // Medium: normal double progression (60 lbs, 11 reps, 3 sets)
+    // Medium: normal double progression (60 lbs, 14 reps, 3 sets)
     expect(getChest(medium).sets.length).toBe(3);
     expect(getChest(medium).sets[0].targetWeight).toBe(60);
-    expect(getChest(medium).sets[0].targetReps).toBe(11);
+    expect(getChest(medium).sets[0].targetReps).toBe(14);
 
-    // Hard: working weight (60 lbs), pushed to top of repRange (12 reps), 4 sets, +cardio
+    // Hard: working weight (60 lbs), pushed to top of repRange (15 reps), 4 sets, +cardio
     expect(getChest(hard).sets.length).toBe(4);
     expect(getChest(hard).sets[0].targetWeight).toBe(60);
-    expect(getChest(hard).sets[0].targetReps).toBe(12);
+    expect(getChest(hard).sets[0].targetReps).toBe(15);
 
     const lightCardio = light.blocks.find((b) => b.type === 'cardio')!.estimatedMinutes;
     const hardCardio = hard.blocks.find((b) => b.type === 'cardio')!.estimatedMinutes;

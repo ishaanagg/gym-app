@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Calendar, Check, TrendingUp } from 'lucide-react';
 import { getNextTarget } from '../engine/workoutGenerator';
 import type { Equipment, Exercise, ExerciseProgress, WorkoutSession } from '../types/gym';
+import { formatRepUnit, formatWeightUnit } from '../utils/ux';
 
 interface ProgressViewProps {
   sessions: WorkoutSession[];
@@ -135,7 +136,9 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
               const ex = exerciseMap.get(entry.exerciseId);
               if (!ex) return null;
               const eq = equipmentMap.get(ex.equipmentId);
-              const unit = eq?.weightUnit ?? 'lbs';
+              const unit = formatWeightUnit(ex, eq);
+              const repUnit = formatRepUnit(ex);
+              const repSuffix = repUnit === 'reps' ? '' : ` ${repUnit}`;
               const next = getNextTarget(ex, eq, entry);
               const leveledUp = next.weight > entry.currentWeight && entry.currentWeight > 0;
 
@@ -145,8 +148,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     <div className="exercise-name">{ex.name}</div>
                     <div className="exercise-meta mono">
                       {entry.currentWeight > 0
-                        ? `${entry.currentWeight} ${unit} × ${entry.lastReps}`
-                        : `${entry.lastReps} reps`}
+                        ? `${entry.currentWeight} ${unit} × ${entry.lastReps}${repSuffix}`
+                        : `${entry.lastReps} ${repUnit}`}
                     </div>
                   </div>
                   <div style={{ textAlign: 'right' }}>
@@ -154,8 +157,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                       {leveledUp
                         ? `${entry.currentWeight} → ${next.weight} ${unit}`
                         : next.weight > 0
-                        ? `Next ${next.weight} ${unit} × ${next.reps}`
-                        : `Next ${next.reps} reps`}
+                        ? `Next ${next.weight} ${unit} × ${next.reps}${repSuffix}`
+                        : `Next ${next.reps} ${repUnit}`}
                     </span>
                   </div>
                 </div>

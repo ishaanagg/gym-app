@@ -12,6 +12,7 @@ import {
   buildPlannedExercise,
   computeUpdatedProgress,
   generateWorkoutSession,
+  insertExerciseIntoSession,
 } from './engine/workoutGenerator';
 import { googleDriveBackup } from './sync/googleDrive';
 import type {
@@ -176,6 +177,26 @@ export function App() {
       setInProgressSession(updated);
       void storageRepo.saveActiveSession(updated);
     }
+  };
+
+  const handleAddExercise = (newExercise: Exercise, afterInstanceId?: string): number => {
+    if (!plannedSession) return 0;
+    const eqMap = new Map(equipment.map((e) => [e.id, e]));
+    const { updatedSession, insertedStepIndex } = insertExerciseIntoSession(
+      plannedSession,
+      newExercise,
+      eqMap,
+      progress,
+      afterInstanceId,
+      Math.random
+    );
+
+    setPlannedSession(updatedSession);
+    if (isPlaying) {
+      setInProgressSession(updatedSession);
+      void storageRepo.saveActiveSession(updatedSession);
+    }
+    return insertedStepIndex;
   };
 
   const handleStartWorkout = async () => {
@@ -365,8 +386,16 @@ export function App() {
             exercises={exercises}
             recentSessions={sessions}
             progress={progress}
+            soundEnabled={settings.soundEnabled !== false}
+            onToggleSound={() => {
+              void handleSaveSettings({
+                ...settings,
+                soundEnabled: settings.soundEnabled === false,
+              });
+            }}
             onUpdateSession={handleUpdateActiveSession}
             onSwapExercise={handleSwapExercise}
+            onAddExercise={handleAddExercise}
             onFinishWorkout={handleFinishWorkout}
             onDiscardSession={handleDiscardActiveWorkout}
             onExit={handleExitPlayer}
@@ -387,6 +416,9 @@ export function App() {
             exercises={exercises}
             onRegenerate={handleRegenerate}
             onSwapExercise={handleSwapExercise}
+            onAddExercise={(ex) => {
+              handleAddExercise(ex);
+            }}
             onStartWorkout={handleStartWorkout}
             onResumeWorkout={handleResumeWorkout}
             onDiscardInProgress={handleDiscardInProgress}

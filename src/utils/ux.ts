@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { getRecentCompletedSessions, resolvePlane } from '../engine/balance';
 import type {
+  Equipment,
   Exercise,
   MovementPlane,
   SessionIntensity,
@@ -64,6 +65,75 @@ export function formatClock(totalSeconds: number): string {
   const mins = Math.floor(clamped / 60);
   const secs = clamped % 60;
   return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+/**
+ * Resolves whether an exercise uses 2 dumbbells (weight per hand), 1 single dumbbell/kettlebell,
+ * or a total stack/barbell weight so the user never has to guess.
+ */
+export function resolveLoadMode(
+  exercise: Exercise,
+  equipment?: Equipment
+): 'per_hand' | 'single' | 'stack' {
+  if (exercise.loadMode) return exercise.loadMode;
+  if (!equipment || equipment.weightOptions.length === 0) return 'stack';
+  if (equipment.category === 'free_weight') {
+    const eqName = equipment.name.toLowerCase();
+    if (eqName.includes('barbell')) return 'stack';
+    const exName = exercise.name.toLowerCase();
+    if (
+      exName.includes('single-arm') ||
+      exName.includes('goblet') ||
+      exName.includes('suitcase') ||
+      exName.includes('russian twist') ||
+      exName.includes('swing')
+    ) {
+      return 'single';
+    }
+    return 'per_hand';
+  }
+  return 'stack';
+}
+
+/**
+ * Formats the weight dial & preview unit clearly (e.g., "lbs each" for 2 dumbbells,
+ * "lbs (1 DB)" for a single dumbbell, or "lbs" for machines/barbells).
+ */
+export function formatWeightUnit(exercise: Exercise, equipment?: Equipment): string {
+  const baseUnit = equipment?.weightUnit ?? 'lbs';
+  const mode = resolveLoadMode(exercise, equipment);
+  if (mode === 'per_hand') return `${baseUnit} each`;
+  if (mode === 'single') {
+    const eqName = (equipment?.name ?? '').toLowerCase();
+    if (eqName.includes('kettlebell')) return `${baseUnit} (1 KB)`;
+    if (eqName.includes('dumbbell')) return `${baseUnit} (1 DB)`;
+    return `${baseUnit} (1 wt)`;
+  }
+  return baseUnit;
+}
+
+/**
+ * Returns a short equipment clarify tag for free-weight exercises (e.g. "2 DBs · per hand").
+ */
+export function formatImplementHint(exercise: Exercise, equipment?: Equipment): string | null {
+  if (!equipment || equipment.weightOptions.length === 0) return null;
+  const mode = resolveLoadMode(exercise, equipment);
+  const eqName = equipment.name.toLowerCase();
+  if (mode === 'per_hand') {
+    return eqName.includes('kettlebell') ? '2 KBs · per hand' : '2 DBs · per hand';
+  }
+  if (mode === 'single') {
+    return eqName.includes('kettlebell') ? '1 Kettlebell' : '1 Dumbbell';
+  }
+  return null;
+}
+
+/**
+ * Formats rep unit ("reps", "per leg", "per arm", "per side") so unilateral/alternating
+ * movements like Dead Bug, Split Squat, and Single-Arm Row are completely unambiguous.
+ */
+export function formatRepUnit(exercise: Exercise): string {
+  return exercise.repUnit ?? 'reps';
 }
 
 const PLANE_SHORT_LABEL: Record<MovementPlane, string> = {

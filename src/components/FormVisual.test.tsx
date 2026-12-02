@@ -40,7 +40,7 @@ describe('FormVisual 2-step anatomical exercise guides', () => {
     }
   });
 
-  it('upgrades existing IndexedDB rows with outdated visualKeys automatically via backfillExercise', () => {
+  it('upgrades existing IndexedDB rows with outdated visualKeys, repRanges, and legacy Wall Slides cues automatically via backfillExercise', () => {
     const defaultsById = new Map(DEFAULT_EXERCISES.map((d) => [d.id, d]));
     const staleCatCow: Exercise = {
       ...defaultsById.get('ex-cat-cow-thoracic')!,
@@ -49,5 +49,22 @@ describe('FormVisual 2-step anatomical exercise guides', () => {
 
     const upgraded = backfillExercise(staleCatCow, defaultsById);
     expect(upgraded.visualKey).toBe('cat_cow');
+
+    const legacyWallSlides: Exercise = {
+      ...defaultsById.get('ex-scapular-wall-slides')!,
+      name: 'Scapular Wall Slides & Arm Circles',
+      safetyCues: [
+        'Stand tall with ribs tucked and glide forearms smoothly overhead.',
+        'Open chest wide without shrugging your upper traps.',
+        'Finish with slow, controlled 360° shoulder circles.',
+      ],
+    };
+    const migratedWall = backfillExercise(legacyWallSlides, defaultsById);
+    expect(migratedWall.name).toBe('Wall Angels (Shoulder Slides)');
+    expect(migratedWall.safetyCues[0]).toContain('goalpost "W"');
+
+    render(<FormVisual visualKey="wall_slides" label="Wall Angels" />);
+    expect(screen.getByText(/Goalpost "W" on Wall/i)).toBeInTheDocument();
+    expect(screen.getByText(/Slide Up into "Y"/i)).toBeInTheDocument();
   });
 });

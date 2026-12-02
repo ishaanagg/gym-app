@@ -6,10 +6,13 @@ import {
   ChevronRight,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   Timer,
   TrendingUp,
   Trophy,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { computeUpdatedProgress, getNextTarget } from '../engine/workoutGenerator';
 import type {
@@ -21,15 +24,27 @@ import type {
   PlannedExercise,
   WorkoutSession,
 } from '../types/gym';
+import { playCountdownTick, playTimerComplete, unlockTimerAudio } from '../utils/audio';
 import { useBackGuard } from '../utils/backNavigation';
-import { formatClock, triggerHaptic, useWakeLock } from '../utils/ux';
+import {
+  formatClock,
+  formatImplementHint,
+  formatRepUnit,
+  formatWeightUnit,
+  triggerHaptic,
+  useWakeLock,
+} from '../utils/ux';
+import { AddExerciseModal } from './AddExerciseModal';
 import { FormVisual } from './FormVisual';
 import { SwapModal } from './SwapModal';
+
+const DEFAULT_REST_SECONDS = 30;
 
 interface TimedStageProps {
   durationSec: number;
   completed: boolean;
   isLastStep: boolean;
+  soundEnabled: boolean;
   onCompleteAndAdvance: () => void;
   onMarkCompletedOnly: () => void;
 }
@@ -38,6 +53,7 @@ const TimedStage: React.FC<TimedStageProps> = ({
   durationSec,
   completed,
   isLastStep,
+  soundEnabled,
   onCompleteAndAdvance,
   onMarkCompletedOnly,
 }) => {
@@ -52,14 +68,19 @@ const TimedStage: React.FC<TimedStageProps> = ({
           window.clearInterval(interval);
           setRunning(false);
           triggerHaptic([20, 60, 30]);
+          playTimerComplete(soundEnabled);
           onMarkCompletedOnly();
           return 0;
         }
-        return prev - 1;
+        const next = prev - 1;
+        if (next > 0 && next <= 3) {
+          playCountdownTick(soundEnabled);
+        }
+        return next;
       });
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [running, onMarkCompletedOnly]);
+  }, [running, soundEnabled, onMarkCompletedOnly]);
 
   const pct = durationSec > 0 ? Math.round(((durationSec - remaining) / durationSec) * 100) : 0;
 
@@ -76,6 +97,7 @@ const TimedStage: React.FC<TimedStageProps> = ({
             className="btn btn-secondary"
             style={{ flex: 1, minHeight: 40, padding: '8px 12px', fontSize: '0.9rem' }}
             onClick={() => {
+              unlockTimerAudio();
               triggerHaptic(10);
               if (remaining === 0) setRemaining(durationSec);
               setRunning((r) => !r);
@@ -97,6 +119,7 @@ const TimedStage: React.FC<TimedStageProps> = ({
             className="btn btn-secondary"
             style={{ minHeight: 40, padding: '0 13px' }}
             onClick={() => {
+              unlockTimerAudio();
               setRunning(false);
               setRemaining(durationSec);
             }}
@@ -111,6 +134,7 @@ const TimedStage: React.FC<TimedStageProps> = ({
         type="button"
         className="btn btn-primary"
         onClick={() => {
+          unlockTimerAudio();
           setRunning(false);
           onCompleteAndAdvance();
         }}
@@ -128,6 +152,7 @@ interface StrengthStageProps {
   equipment?: Equipment;
   restSeconds: number;
   onAddRest: () => void;
+  onResetRest: () => void;
   onClearRest: () => void;
   onStepWeight: (setNumber: number, delta: -1 | 1) => void;
   onStepReps: (setNumber: number, delta: -1 | 1) => void;
@@ -141,6 +166,7 @@ const StrengthStage: React.FC<StrengthStageProps> = ({
   equipment,
   restSeconds,
   onAddRest,
+  onResetRest,
   onClearRest,
   onStepWeight,
   onStepReps,
@@ -154,9 +180,11 @@ const StrengthStage: React.FC<StrengthStageProps> = ({
     planned.sets.find((s) => s.setNumber === selectedSetNum) ?? planned.sets[0];
   const allSetsDone = planned.sets.every((s) => s.completed);
   const hasWeights = (equipment?.weightOptions.length ?? 0) > 0;
-  const unit = equipment?.weightUnit ?? 'lbs';
+  const unit = formatWeightUnit(exercise, equipment);
+  const repUnit = formatRepUnit(exercise);
 
   const handleConfirmCurrentSet = () => {
+    unlockTimerAudio();
     onCompleteSet(activeSet.setNumber);
     const nextIncomplete = planned.sets.find(
       (s) => s.setNumber > activeSet.setNumber && !s.completed
@@ -201,6 +229,15 @@ const StrengthStage: React.FC<StrengthStageProps> = ({
                   </span>
                 </div>
                 <div style={{ display: 'flex', gap: 4 }}>
+                  <button
+                    type="button"
+                    className="rest-pill-btn"
+                    onClick={onResetRest}
+                    aria-label="Reset rest to 30 seconds"
+                    title="Reset rest to 30s"
+                  >
+                    30s
+                  </button>
                   <button type="button" className="rest-pill-btn" onClick={onAddRest}>
                     +15s
                   </button>
@@ -213,7 +250,7 @@ const StrengthStage: React.FC<StrengthStageProps> = ({
               <>
                 <span className="section-label">Set {activeSet.setNumber}</span>
                 <span className="exercise-meta mono">
-                  Target {exercise.repRange[0]}–{exercise.repRange[1]} reps
+                  Target {exercise.repRange[0]}–{exercise.repRange[1]} {repUnit}
                 </span>
               </>
             )}
@@ -256,7 +293,7 @@ const StrengthStage: React.FC<StrengthStageProps> = ({
               </button>
               <div className="dial-readout mono">
                 <span className="dial-number">{activeSet.actualReps}</span>
-                <span className="dial-unit">reps</span>
+                <span className="dial-unit">{repUnit}</span>
               </div>
               <button
                 type="button"
@@ -288,8 +325,10 @@ const StrengthStage: React.FC<StrengthStageProps> = ({
               </span>
               <span className="mono" style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
                 {hasWeights
-                  ? `${activeSet.actualWeight} ${unit} × ${activeSet.actualReps}`
-                  : `${activeSet.actualReps} reps`}
+                  ? `${activeSet.actualWeight} ${unit} × ${activeSet.actualReps}${
+                      repUnit === 'reps' ? '' : ` ${repUnit}`
+                    }`
+                  : `${activeSet.actualReps} ${repUnit}`}
               </span>
             </div>
             <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
@@ -328,8 +367,11 @@ interface WorkoutPlayerProps {
   exercises: Exercise[];
   recentSessions: WorkoutSession[];
   progress: Record<string, ExerciseProgress>;
+  soundEnabled: boolean;
+  onToggleSound: () => void;
   onUpdateSession: (updated: WorkoutSession) => void;
   onSwapExercise: (blockType: BlockType, instanceId: string, newExercise: Exercise) => void;
+  onAddExercise: (newExercise: Exercise, afterInstanceId?: string) => number;
   onFinishWorkout: (completedSession: WorkoutSession) => void;
   onDiscardSession: () => void;
   onExit: () => void;
@@ -347,8 +389,11 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
   exercises,
   recentSessions,
   progress,
+  soundEnabled,
+  onToggleSound,
   onUpdateSession,
   onSwapExercise,
+  onAddExercise,
   onFinishWorkout,
   onDiscardSession,
   onExit,
@@ -376,6 +421,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
   const [isCompletedView, setIsCompletedView] = useState(false);
   const [showExitSheet, setShowExitSheet] = useState(false);
   const [showSwapSheet, setShowSwapSheet] = useState(false);
+  const [showAddSheet, setShowAddSheet] = useState(false);
   const [restSeconds, setRestSeconds] = useState<number>(0);
   const advanceTimerRef = useRef<number | null>(null);
   const guideCardRef = useRef<HTMLDivElement | null>(null);
@@ -405,13 +451,18 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
       setRestSeconds((s) => {
         if (s <= 1) {
           triggerHaptic([15, 50, 15]);
+          playTimerComplete(soundEnabled);
           return 0;
         }
-        return s - 1;
+        const next = s - 1;
+        if (next > 0 && next <= 3) {
+          playCountdownTick(soundEnabled);
+        }
+        return next;
       });
     }, 1000);
     return () => window.clearInterval(t);
-  }, [restSeconds]);
+  }, [restSeconds, soundEnabled]);
 
   const currentStep = steps[stepIdx];
   const currentExercise = currentStep ? exerciseMap.get(currentStep.planned.exerciseId) : undefined;
@@ -498,9 +549,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
       (s) => s.setNumber !== setNumber && !s.completed
     ).length;
     if (remainingIncomplete > 0) {
-      const defaultRest =
-        session.intensity === 'light' ? 45 : session.intensity === 'hard' ? 75 : 60;
-      setRestSeconds(defaultRest);
+      setRestSeconds(DEFAULT_REST_SECONDS);
     } else {
       setRestSeconds(0);
     }
@@ -518,11 +567,28 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const advanceOrFinish = (latestSession: WorkoutSession) => {
+  const advanceAfterCompletion = (latestSession: WorkoutSession) => {
+    const latestFlat: PlannedExercise[] = [];
+    for (const b of latestSession.blocks) {
+      for (const pe of b.exercises) {
+        latestFlat.push(pe);
+      }
+    }
+    // Jump to the next uncompleted movement after stepIdx (skips already-completed blocks if an exercise was added mid-workout)
+    for (let idx = stepIdx + 1; idx < latestFlat.length; idx++) {
+      if (!latestFlat[idx].sets.every((s) => s.completed)) {
+        goToStep(idx);
+        return;
+      }
+    }
+    finalizeWithSession(latestSession);
+  };
+
+  const skipStepOrFinish = () => {
     if (stepIdx < steps.length - 1) {
       goToStep(stepIdx + 1);
     } else {
-      finalizeWithSession(latestSession);
+      finalizeWithSession(session);
     }
   };
 
@@ -538,7 +604,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
 
     if (advanceTimerRef.current) window.clearTimeout(advanceTimerRef.current);
     advanceTimerRef.current = window.setTimeout(() => {
-      advanceOrFinish(updated);
+      advanceAfterCompletion(updated);
     }, 220);
   };
 
@@ -548,7 +614,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
       ...pe,
       sets: pe.sets.map((s) => ({ ...s, completed: true })),
     }));
-    if (updated) advanceOrFinish(updated);
+    if (updated) advanceAfterCompletion(updated);
   };
 
   if (isCompletedView) {
@@ -565,11 +631,16 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
       const hasWork = st.planned.effort || st.planned.sets.some((s) => s.completed);
       if (!hasWork) continue;
       const eq = equipmentMap.get(ex.equipmentId);
-      const unit = eq?.weightUnit ?? 'lbs';
+      const unit = formatWeightUnit(ex, eq);
+      const repUnit = formatRepUnit(ex);
+      const repSuffix = repUnit === 'reps' ? '' : ` ${repUnit}`;
       const updatedEntry = computeUpdatedProgress(st.planned, st.planned.effort ?? 'just_right');
       const next = getNextTarget(ex, eq, progress[ex.id] ?? updatedEntry);
       if (next.weight > 0) {
-        levelUps.push({ name: ex.name, nextLabel: `${next.weight} ${unit} × ${next.reps}` });
+        levelUps.push({
+          name: ex.name,
+          nextLabel: `${next.weight} ${unit} × ${next.reps}${repSuffix}`,
+        });
       }
     }
 
@@ -632,6 +703,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
     currentStep.blockType === 'stretch';
 
   const isLastStep = stepIdx === steps.length - 1;
+  const implementHint = formatImplementHint(currentExercise, currentEquipment);
 
   return (
     <div className="player-shell">
@@ -641,18 +713,41 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
           <button type="button" className="btn-ghost" onClick={() => setShowExitSheet(true)}>
             Pause
           </button>
-          <span className="section-label" style={{ textAlign: 'center' }}>
+          <span className="section-label" style={{ textAlign: 'center', minWidth: 0 }}>
             {currentStep.blockTitle} · {stepIdx + 1}/{steps.length}
           </span>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => setShowSwapSheet(true)}
-            aria-label={`Swap ${currentExercise.name}`}
-            title={`Swap ${currentExercise.name}`}
-          >
-            <ArrowLeftRight size={15} />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                unlockTimerAudio();
+                onToggleSound();
+              }}
+              aria-label={soundEnabled ? 'Mute timer sounds' : 'Unmute timer sounds'}
+              title={soundEnabled ? 'Timer sounds on' : 'Timer sounds muted'}
+            >
+              {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setShowAddSheet(true)}
+              aria-label="Add exercise"
+              title="Add exercise to workout"
+            >
+              <Plus size={16} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setShowSwapSheet(true)}
+              aria-label={`Swap ${currentExercise.name}`}
+              title={`Swap ${currentExercise.name}`}
+            >
+              <ArrowLeftRight size={15} />
+            </button>
+          </div>
         </div>
 
         <div className="player-progress-track">
@@ -663,8 +758,9 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
       {/* Zone B: Flexible Movement Posture & Cues (absorbs title/badge/cue height changes) */}
       <div ref={guideCardRef} className="card player-guide-card">
         <div style={{ flexShrink: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
             <span className="badge badge-slate">{currentEquipment?.name}</span>
+            {implementHint && <span className="badge badge-emerald">{implementHint}</span>}
             {currentStep.planned.isFirstTime && currentStep.blockType === 'strength' && (
               <span className="badge badge-amber">Start comfortable — we&apos;ll tune from here</span>
             )}
@@ -689,6 +785,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
             durationSec={currentExercise.durationSec ?? 60}
             completed={currentStep.planned.sets[0]?.completed ?? false}
             isLastStep={isLastStep}
+            soundEnabled={soundEnabled}
             onCompleteAndAdvance={handleCompleteTimedAndAdvance}
             onMarkCompletedOnly={() => {
               applyExerciseUpdate((pe) => ({
@@ -705,6 +802,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
             equipment={currentEquipment}
             restSeconds={restSeconds}
             onAddRest={() => setRestSeconds((s) => s + 15)}
+            onResetRest={() => setRestSeconds(DEFAULT_REST_SECONDS)}
             onClearRest={() => setRestSeconds(0)}
             onStepWeight={stepWeight}
             onStepReps={stepReps}
@@ -728,7 +826,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
           <button
             type="button"
             className="btn-ghost"
-            onClick={() => advanceOrFinish(session)}
+            onClick={skipStepOrFinish}
           >
             {isLastStep ? 'Finish Now' : 'Skip'} <ChevronRight size={16} />
           </button>
@@ -748,6 +846,19 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
           recentSessions={recentSessions}
           onSelect={onSwapExercise}
           onClose={() => setShowSwapSheet(false)}
+        />
+      )}
+
+      {showAddSheet && (
+        <AddExerciseModal
+          session={session}
+          equipment={equipment}
+          exercises={exercises}
+          onAdd={(newEx) => {
+            const insertedIdx = onAddExercise(newEx, currentStep.planned.instanceId);
+            goToStep(insertedIdx);
+          }}
+          onClose={() => setShowAddSheet(false)}
         />
       )}
 

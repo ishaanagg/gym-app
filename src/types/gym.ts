@@ -103,6 +103,10 @@ export interface Equipment {
   notes?: string;
 }
 
+export type LoadMode = 'per_hand' | 'single' | 'stack';
+
+export type RepUnit = 'reps' | 'per leg' | 'per arm' | 'per side';
+
 export interface Exercise {
   id: string;
   name: string;
@@ -113,6 +117,10 @@ export interface Exercise {
   plane?: MovementPlane;
   primaryMuscles?: MuscleGroup[];
   repRange: [number, number];
+  /** Clarifies whether weight is per hand (2 dumbbells), single implement (1 DB/KB), or machine stack. */
+  loadMode?: LoadMode;
+  /** Clarifies whether rep count is total reps or per leg / per arm / per side. */
+  repUnit?: RepUnit;
   /** Used for timed exercises (warmup, cardio, stretches, planks). */
   durationSec?: number;
   isTimed?: boolean;
@@ -172,6 +180,8 @@ export interface AppSettings {
   gymName: string;
   /** True once the user finishes or skips the first-run onboarding flow. */
   onboardingCompleted?: boolean;
+  /** Plays 3-2-1 warning ticks and 0:00 completion chime on timers (defaults to true). */
+  soundEnabled?: boolean;
   /** ISO timestamp of the last successful cloud backup (any provider). */
   lastCloudBackupAt?: string;
   /** Remembers that the user opted into Google Drive backup (no tokens are stored). */

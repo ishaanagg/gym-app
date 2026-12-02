@@ -226,33 +226,59 @@ function getVisualSpec(rawKey: VisualKey): VisualStepSpec {
         ),
       };
 
-    // ── 4. SCAPULAR WALL SLIDES ───────────────────────────────────────
+    // ── 4. WALL ANGELS (GOALPOST "W" TO OVERHEAD "Y" SLIDES) ──────────
     case 'wall_slides':
       return {
-        startCaption: 'Back Flat · W Arms',
-        endCaption: 'Slide Overhead',
+        startCaption: 'Goalpost "W" on Wall',
+        endCaption: 'Slide Up into "Y"',
         startSvg: (
           <>
             <Floor />
-            <line x1="42" y1="14" x2="42" y2="96" stroke={SLATE_PROP_LIGHT} strokeWidth="3" />
-            <Limb pts={[74, 66, 74, 80, 74, 94]} leg />
-            <FrontTorso cx={74} topY={38} botY={66} />
-            <Limb pts={[66, 40, 56, 52, 56, 36]} />
-            <Limb pts={[82, 40, 92, 52, 92, 36]} />
-            <Head x={74} y={26} />
+            {/* Shaded wall backdrop behind shoulders & hips */}
+            <rect
+              x="44"
+              y="12"
+              width="72"
+              height="84"
+              rx="6"
+              fill="rgba(148, 163, 184, 0.08)"
+              stroke={SLATE_PROP}
+              strokeWidth="1.5"
+              strokeDasharray="3 3"
+            />
+            <Limb pts={[72, 66, 70, 80, 70, 94]} leg />
+            <Limb pts={[88, 66, 90, 80, 90, 94]} leg />
+            <FrontTorso cx={80} topY={38} botY={66} />
+            {/* Clear 90-degree goalpost "W" arms */}
+            <Limb pts={[70, 41, 56, 52, 54, 32]} active />
+            <Limb pts={[90, 41, 104, 52, 106, 32]} active />
+            <Head x={80} y={26} />
           </>
         ),
         endSvg: (
           <>
             <Floor />
-            <line x1="42" y1="14" x2="42" y2="96" stroke={SLATE_PROP_LIGHT} strokeWidth="3" />
-            <FocusGlow x={74} y={40} r={15} />
-            <Limb pts={[74, 66, 74, 80, 74, 94]} leg />
-            <FrontTorso cx={74} topY={38} botY={66} />
-            <Limb pts={[66, 40, 58, 28, 56, 14]} active />
-            <Limb pts={[82, 40, 90, 28, 92, 14]} active />
-            <Head x={74} y={26} />
-            <Arrow d="M 108 44 V 18 M 103 23 L 108 17 L 113 23" />
+            <rect
+              x="44"
+              y="12"
+              width="72"
+              height="84"
+              rx="6"
+              fill="rgba(148, 163, 184, 0.08)"
+              stroke={SLATE_PROP}
+              strokeWidth="1.5"
+              strokeDasharray="3 3"
+            />
+            <FocusGlow x={80} y={38} r={16} />
+            <Limb pts={[72, 66, 70, 80, 70, 94]} leg />
+            <Limb pts={[88, 66, 90, 80, 90, 94]} leg />
+            <FrontTorso cx={80} topY={38} botY={66} />
+            {/* Smooth overhead "Y" reach along wall */}
+            <Limb pts={[70, 41, 62, 27, 56, 15]} active />
+            <Limb pts={[90, 41, 98, 27, 104, 15]} active />
+            <Head x={80} y={26} />
+            <Arrow d="M 44 42 V 20 M 40 24 L 44 19 L 48 24" />
+            <Arrow d="M 116 42 V 20 M 112 24 L 116 19 L 120 24" />
           </>
         ),
       };

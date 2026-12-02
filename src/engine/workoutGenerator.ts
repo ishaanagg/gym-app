@@ -67,7 +67,7 @@ export function getNextTarget(
   if (!progress) {
     return {
       weight: getInitialWeight(equipment),
-      reps: minReps,
+      reps: maxReps,
       isFirstTime: true,
     };
   }
@@ -620,3 +620,115 @@ export function computeUpdatedProgress(
     updatedAt: new Date().toISOString(),
   };
 }
+
+const CANONICAL_BLOCK_ORDER: BlockType[] = ['warmup', 'strength', 'core', 'cardio', 'stretch'];
+const CANONICAL_BLOCK_TITLES: Record<BlockType, string> = {
+  warmup: 'Warm-up & Mobility',
+  strength: 'Strength Stations',
+  core: 'Abs & Core',
+  cardio: 'Cardio Cooldown',
+  stretch: 'Flexibility & Reset',
+};
+
+/**
+ * Inserts a chosen Exercise into an active or planned session's matching block
+ * (immediately after `afterInstanceId` when in the same block, otherwise at the end of its block)
+ * and returns both the updated session and the flat step index of the newly added movement.
+ */
+export function insertExerciseIntoSession(
+  session: WorkoutSession,
+  newExercise: Exercise,
+  equipmentMap: Map<string, Equipment>,
+  progressMap: Record<string, ExerciseProgress>,
+  afterInstanceId?: string,
+  rng: () => number = Math.random
+): { updatedSession: WorkoutSession; insertedStepIndex: number } {
+  const activeIntensity: SessionIntensity = session.intensity ?? 'medium';
+  const isSingleSetBlock =
+    Boolean(newExercise.isTimed) ||
+    newExercise.block === 'warmup' ||
+    newExercise.block === 'cardio' ||
+    newExercise.block === 'stretch';
+
+  const defaultStrengthSets =
+    session.blocks.find((b) => b.type === 'strength')?.exercises[0]?.sets.length ??
+    (activeIntensity === 'hard' ? 3 : 2);
+
+  const setCount = isSingleSetBlock
+    ? 1
+    : newExercise.block === 'core'
+    ? activeIntensity === 'hard'
+      ? 3
+      : 2
+    : defaultStrengthSets;
+
+  const existingInstanceIds = new Set(
+    session.blocks.flatMap((b) => b.exercises.map((pe) => pe.instanceId))
+  );
+  const rawCreated = buildPlannedExercise(
+    newExercise,
+    equipmentMap,
+    progressMap,
+    setCount,
+    rng,
+    activeIntensity
+  );
+  const created: PlannedExercise = existingInstanceIds.has(rawCreated.instanceId)
+    ? { ...rawCreated, instanceId: `${rawCreated.instanceId}-${existingInstanceIds.size + 1}` }
+    : rawCreated;
+
+  const hasBlock = session.blocks.some((b) => b.type === newExercise.block);
+  let nextBlocks: WorkoutBlock[];
+
+  if (hasBlock) {
+    nextBlocks = session.blocks.map((b) => {
+      if (b.type !== newExercise.block) return b;
+      const afterIdx = afterInstanceId
+        ? b.exercises.findIndex((pe) => pe.instanceId === afterInstanceId)
+        : -1;
+      const nextExercises =
+        afterIdx >= 0
+          ? [
+              ...b.exercises.slice(0, afterIdx + 1),
+              created,
+              ...b.exercises.slice(afterIdx + 1),
+            ]
+          : [...b.exercises, created];
+      return {
+        ...b,
+        estimatedMinutes: b.estimatedMinutes + (isSingleSetBlock ? 2 : setCount * 2),
+        exercises: nextExercises,
+      };
+    });
+  } else {
+    const newBlock: WorkoutBlock = {
+      type: newExercise.block,
+      title: CANONICAL_BLOCK_TITLES[newExercise.block],
+      estimatedMinutes: isSingleSetBlock ? 2 : setCount * 2,
+      exercises: [created],
+    };
+    nextBlocks = [...session.blocks, newBlock].sort(
+      (a, b) => CANONICAL_BLOCK_ORDER.indexOf(a.type) - CANONICAL_BLOCK_ORDER.indexOf(b.type)
+    );
+  }
+
+  let insertedStepIndex = 0;
+  let cursor = 0;
+  for (const b of nextBlocks) {
+    for (const pe of b.exercises) {
+      if (pe === created) {
+        insertedStepIndex = cursor;
+      }
+      cursor += 1;
+    }
+  }
+
+  return {
+    updatedSession: {
+      ...session,
+      blocks: nextBlocks,
+    },
+    insertedStepIndex,
+  };
+}
+

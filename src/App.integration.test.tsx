@@ -255,4 +255,50 @@ describe('Kinetic End-to-End User Journeys', () => {
     });
     expect(screen.getByRole('button', { name: /Done — Next Movement/i })).toBeInTheDocument();
   });
+
+  it('lets the user search and add exercises mid-workout with clear lbs-each, per-leg, 15-rep, and 30s rest cues', async () => {
+    await storageRepo.initializeAndLoad();
+    await storageRepo.saveSettings({
+      userName: 'John',
+      gymName: 'The Arden',
+      onboardingCompleted: true,
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole('heading', { name: /Ready, John\?/i });
+
+    await user.click(screen.getByRole('radio', { name: /20/i }));
+    await user.click(screen.getByRole('button', { name: /Begin 20-Min Session/i }));
+
+    // 1. Tap "+ Add exercise" mid-workout, search "dead bug", and add it
+    await user.click(await screen.findByRole('button', { name: /Add exercise/i }));
+    const searchInput = screen.getByLabelText(/Search exercises/i);
+    await user.type(searchInput, 'dead bug');
+
+    const deadBugRow = screen.getByText('Dead Bug').closest('.exercise-row') as HTMLElement | null;
+    expect(deadBugRow).not.toBeNull();
+    await user.click(within(deadBugRow!).getByRole('button', { name: /Add/i }));
+
+    // Lands directly on Dead Bug with unambiguous "per leg" dial & target
+    expect(await screen.findByRole('heading', { name: 'Dead Bug' })).toBeInTheDocument();
+    expect(screen.getByText(/Target 10–12 per leg/i)).toBeInTheDocument();
+
+    // 2. Tap "+ Add exercise" again, search "bicep curls", and add Dumbbell Bicep Curls
+    await user.click(screen.getByRole('button', { name: /Add exercise/i }));
+    await user.type(screen.getByLabelText(/Search exercises/i), 'bicep curls');
+    const curlRow = screen.getByText('Dumbbell Bicep Curls').closest('.exercise-row') as HTMLElement | null;
+    expect(curlRow).not.toBeNull();
+    await user.click(within(curlRow!).getByRole('button', { name: /Add/i }));
+
+    // Lands on Dumbbell Bicep Curls with "2 DBs · per hand", "15 lbs each", and "15 reps"!
+    expect(await screen.findByRole('heading', { name: 'Dumbbell Bicep Curls' })).toBeInTheDocument();
+    expect(screen.getByText(/2 DBs · per hand/i)).toBeInTheDocument();
+    expect(screen.getByText('lbs each')).toBeInTheDocument();
+    expect(screen.getAllByText('15')).toHaveLength(2);
+
+    // Completing Set 1 starts a 30s rest timer (0:30)
+    await user.click(screen.getByRole('button', { name: /Complete Set 1/i }));
+    expect(screen.getByRole('status')).toHaveTextContent('0:30');
+  });
 });

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeftRight, Play, RefreshCw, RotateCcw } from 'lucide-react';
+import { ArrowLeftRight, Play, Plus, RefreshCw, RotateCcw } from 'lucide-react';
 import type {
   BlockType,
   Equipment,
@@ -10,7 +10,15 @@ import type {
   TargetArea,
   WorkoutSession,
 } from '../types/gym';
-import { describeSessionFocus, TARGET_AREA_LABELS, triggerHaptic } from '../utils/ux';
+import { unlockTimerAudio } from '../utils/audio';
+import {
+  describeSessionFocus,
+  formatRepUnit,
+  formatWeightUnit,
+  TARGET_AREA_LABELS,
+  triggerHaptic,
+} from '../utils/ux';
+import { AddExerciseModal } from './AddExerciseModal';
 import { SwapModal } from './SwapModal';
 
 interface TodayViewProps {
@@ -28,6 +36,7 @@ interface TodayViewProps {
   exercises: Exercise[];
   onRegenerate: () => void;
   onSwapExercise: (blockType: BlockType, instanceId: string, newExercise: Exercise) => void;
+  onAddExercise: (newExercise: Exercise) => void;
   onStartWorkout: () => void;
   onResumeWorkout: () => void;
   onDiscardInProgress: () => void;
@@ -57,6 +66,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   exercises,
   onRegenerate,
   onSwapExercise,
+  onAddExercise,
   onStartWorkout,
   onResumeWorkout,
   onDiscardInProgress,
@@ -67,6 +77,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
     planned: PlannedExercise;
     exercise: Exercise;
   } | null>(null);
+  const [showAddSheet, setShowAddSheet] = useState(false);
 
   const exerciseMap = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
   const equipmentMap = useMemo(() => new Map(equipment.map((e) => [e.id, e])), [equipment]);
@@ -106,7 +117,14 @@ export const TodayView: React.FC<TodayViewProps> = ({
           <p className="page-subtitle" style={{ marginBottom: 12 }}>
             Continue your {inProgressSession.durationMin}-minute workout right where you left off.
           </p>
-          <button type="button" className="btn btn-primary" onClick={onResumeWorkout}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              unlockTimerAudio();
+              onResumeWorkout();
+            }}
+          >
             <RotateCcw size={17} /> Resume Workout
           </button>
         </div>
@@ -114,21 +132,34 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
       {/* Hero Control Card: Duration + Intensity + Macro Focus + Begin */}
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <span className="exercise-meta">
             {totalMovements} movements · {session.blocks.length} phases
           </span>
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick={() => {
-              triggerHaptic(8);
-              onRegenerate();
-            }}
-            title="Shuffle workout"
-          >
-            <RefreshCw size={14} /> Shuffle
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => {
+                triggerHaptic(8);
+                setShowAddSheet(true);
+              }}
+              title="Add an exercise to today's plan"
+            >
+              <Plus size={14} /> Add Move
+            </button>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => {
+                triggerHaptic(8);
+                onRegenerate();
+              }}
+              title="Shuffle workout"
+            >
+              <RefreshCw size={14} /> Shuffle
+            </button>
+          </div>
         </div>
 
         {/* Duration */}
@@ -217,6 +248,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
           type="button"
           className="btn btn-primary"
           onClick={() => {
+            unlockTimerAudio();
             triggerHaptic(12);
             onStartWorkout();
           }}
@@ -242,7 +274,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 const ex = exerciseMap.get(pe.exerciseId);
                 if (!ex) return null;
                 const eq = equipmentMap.get(ex.equipmentId);
-                const unit = eq?.weightUnit ?? 'lbs';
+                const unit = formatWeightUnit(ex, eq);
+                const repUnit = formatRepUnit(ex);
+                const repSuffix = repUnit === 'reps' ? '' : ` ${repUnit}`;
                 const firstSet = pe.sets[0];
 
                 return (
@@ -267,8 +301,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
                                   : ex.durationSec ?? 45
                               )}${(ex.durationSec ?? 60) >= 60 ? ' min' : 's'}`
                             : firstSet.targetWeight > 0
-                            ? `${pe.sets.length} × ${firstSet.targetReps} · ${firstSet.targetWeight} ${unit}`
-                            : `${pe.sets.length} × ${firstSet.targetReps}`}
+                            ? `${pe.sets.length} × ${firstSet.targetReps}${repSuffix} · ${firstSet.targetWeight} ${unit}`
+                            : `${pe.sets.length} × ${firstSet.targetReps}${repSuffix}`}
                         </span>
                       </div>
                     </div>
@@ -301,6 +335,16 @@ export const TodayView: React.FC<TodayViewProps> = ({
           recentSessions={recentSessions}
           onSelect={onSwapExercise}
           onClose={() => setSwapTarget(null)}
+        />
+      )}
+
+      {showAddSheet && (
+        <AddExerciseModal
+          session={session}
+          equipment={equipment}
+          exercises={exercises}
+          onAdd={onAddExercise}
+          onClose={() => setShowAddSheet(false)}
         />
       )}
     </div>

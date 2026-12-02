@@ -6,6 +6,7 @@ import {
   generateWorkoutSession,
   getInitialWeight,
   getNextTarget,
+  insertExerciseIntoSession,
   snapToAvailableWeight,
 } from './workoutGenerator';
 
@@ -26,16 +27,16 @@ describe('workoutGenerator', () => {
     expect(snapToAvailableWeight(53, chestPressEq)).toBe(60);
   });
 
-  it('applies exact-plate double progression across Easy, Just Right, and Too Hard', () => {
-    // First time
+  it('applies exact-plate double progression across Easy, Just Right, and Too Hard (12–15 rep range)', () => {
+    // First time starts at 15 reps (top of 12–15 range) at ~25% introductory weight
     const first = getNextTarget(chestPressEx, chestPressEq, undefined);
-    expect(first).toEqual({ weight: 45, reps: 8, isFirstTime: true });
+    expect(first).toEqual({ weight: 45, reps: 15, isFirstTime: true });
 
-    // Easy at top of rep range (12) -> advance from 45 to 60 at 8 reps
+    // Easy at top of rep range (15) -> advance from 45 to 60 at 12 reps
     const easyTop: ExerciseProgress = {
       exerciseId: chestPressEx.id,
       currentWeight: 45,
-      lastReps: 12,
+      lastReps: 15,
       lastEffort: 'easy',
       isCalibrated: false,
       source: 'logged',
@@ -44,7 +45,7 @@ describe('workoutGenerator', () => {
     };
     expect(getNextTarget(chestPressEx, chestPressEq, easyTop)).toEqual({
       weight: 60,
-      reps: 8,
+      reps: 12,
       isFirstTime: false,
     });
 
@@ -52,27 +53,49 @@ describe('workoutGenerator', () => {
     const justRight: ExerciseProgress = {
       ...easyTop,
       currentWeight: 60,
-      lastReps: 9,
+      lastReps: 13,
       lastEffort: 'just_right',
     };
     expect(getNextTarget(chestPressEx, chestPressEq, justRight)).toEqual({
       weight: 60,
-      reps: 10,
+      reps: 14,
       isFirstTime: false,
     });
 
-    // Too Hard at bottom of rep range (8) -> step down from 60 to 45
+    // Too Hard at bottom of rep range (12) -> step down from 60 to 45
     const tooHard: ExerciseProgress = {
       ...easyTop,
       currentWeight: 60,
-      lastReps: 8,
+      lastReps: 12,
       lastEffort: 'too_hard',
     };
     expect(getNextTarget(chestPressEx, chestPressEq, tooHard)).toEqual({
       weight: 45,
-      reps: 8,
+      reps: 12,
       isFirstTime: false,
     });
+  });
+
+  it('inserts an exercise mid-workout immediately after the active step or into its matching block', () => {
+    const eqMap = new Map(DEFAULT_EQUIPMENT.map((e) => [e.id, e]));
+    const base = generateWorkoutSession(20, DEFAULT_EQUIPMENT, DEFAULT_EXERCISES, [], {}, fixedRng);
+    const strengthBlock = base.blocks.find((b) => b.type === 'strength')!;
+    const firstStrengthInstanceId = strengthBlock.exercises[0].instanceId;
+    const bicepCurl = DEFAULT_EXERCISES.find((e) => e.id === 'ex-db-bicep-curl')!;
+
+    const { updatedSession, insertedStepIndex } = insertExerciseIntoSession(
+      base,
+      bicepCurl,
+      eqMap,
+      {},
+      firstStrengthInstanceId,
+      fixedRng
+    );
+
+    const updatedStrength = updatedSession.blocks.find((b) => b.type === 'strength')!;
+    expect(updatedStrength.exercises[1].exerciseId).toBe('ex-db-bicep-curl');
+    // Warm-up has 1 step on 20-min, so index 0 = warmup[0], index 1 = strength[0], index 2 = inserted strength[1]
+    expect(insertedStepIndex).toBe(2);
   });
 
   it('scales all 5 holistic blocks cleanly by session duration', () => {

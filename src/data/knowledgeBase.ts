@@ -28,6 +28,7 @@ export const EQUIPMENT_ARCHETYPES: EquipmentArchetype[] = [
         plane: 'hinge',
         primaryMuscles: ['glutes', 'hamstrings'],
         repRange: [12, 16],
+        loadMode: 'single',
         visualKey: 'hinge',
         safetyCues: [
           'Snap hips back and drive glutes forward — arms act only as ropes.',
@@ -41,10 +42,11 @@ export const EQUIPMENT_ARCHETYPES: EquipmentArchetype[] = [
         pattern: 'lower_squat',
         plane: 'squat',
         primaryMuscles: ['quads', 'glutes'],
-        repRange: [8, 12],
+        repRange: [12, 15],
+        loadMode: 'single',
         visualKey: 'squat',
         safetyCues: [
-          'Hold the kettlebell by the horns close to your collarbone.',
+          'Hold one kettlebell by the horns close to your collarbone.',
           'Sit tall between your heels with knees tracking over mid-foot.',
           'Exhale and drive smoothly through your whole foot.',
         ],
@@ -55,12 +57,14 @@ export const EQUIPMENT_ARCHETYPES: EquipmentArchetype[] = [
         pattern: 'upper_push',
         plane: 'vertical_push',
         primaryMuscles: ['shoulders', 'triceps'],
-        repRange: [8, 12],
+        repRange: [10, 12],
+        loadMode: 'single',
+        repUnit: 'per arm',
         visualKey: 'overhead_press',
         safetyCues: [
           'Keep wrist straight with the bell resting softly on your forearm.',
           'Brace ribs and glutes to resist leaning sideways.',
-          'Press smoothly to lockout with biceps near your ear.',
+          'Press smoothly to lockout; finish all reps on one arm, then switch.',
         ],
       },
     ],
@@ -78,7 +82,7 @@ export const EQUIPMENT_ARCHETYPES: EquipmentArchetype[] = [
         pattern: 'upper_push',
         plane: 'vertical_push',
         primaryMuscles: ['shoulders', 'triceps'],
-        repRange: [8, 12],
+        repRange: [12, 15],
         visualKey: 'overhead_press',
         safetyCues: [
           'Set the seat so handles start right at shoulder level.',
@@ -101,7 +105,7 @@ export const EQUIPMENT_ARCHETYPES: EquipmentArchetype[] = [
         pattern: 'lower_squat',
         plane: 'squat',
         primaryMuscles: ['quads'],
-        repRange: [10, 15],
+        repRange: [12, 15],
         visualKey: 'leg_extension',
         safetyCues: [
           'Align the machine pivot dot directly with your knee joint.',
@@ -124,7 +128,7 @@ export const EQUIPMENT_ARCHETYPES: EquipmentArchetype[] = [
         pattern: 'lower_hinge',
         plane: 'hinge',
         primaryMuscles: ['hamstrings'],
-        repRange: [10, 15],
+        repRange: [12, 15],
         visualKey: 'leg_curl',
         safetyCues: [
           'Line up your knees with the machine hinge and flex ankles slightly.',
@@ -147,7 +151,7 @@ export const EQUIPMENT_ARCHETYPES: EquipmentArchetype[] = [
         pattern: 'upper_pull',
         plane: 'vertical_pull',
         primaryMuscles: ['lats', 'biceps'],
-        repRange: [6, 10],
+        repRange: [8, 12],
         visualKey: 'lat_pulldown',
         safetyCues: [
           'Remember higher stack weight gives more assistance on this station.',
@@ -161,7 +165,7 @@ export const EQUIPMENT_ARCHETYPES: EquipmentArchetype[] = [
         pattern: 'upper_push',
         plane: 'horizontal_push',
         primaryMuscles: ['chest', 'triceps'],
-        repRange: [8, 12],
+        repRange: [10, 14],
         visualKey: 'tricep_extension',
         safetyCues: [
           'Keep shoulders down away from your ears with a slight forward lean.',
@@ -184,7 +188,7 @@ export const EQUIPMENT_ARCHETYPES: EquipmentArchetype[] = [
         pattern: 'upper_push',
         plane: 'horizontal_push',
         primaryMuscles: ['chest'],
-        repRange: [10, 14],
+        repRange: [12, 15],
         visualKey: 'chest_press',
         safetyCues: [
           'Keep a soft bend in your elbows as you sweep handles together.',
@@ -221,7 +225,7 @@ export const EQUIPMENT_ARCHETYPES: EquipmentArchetype[] = [
         pattern: 'upper_push',
         plane: 'horizontal_push',
         primaryMuscles: ['chest', 'shoulders'],
-        repRange: [8, 12],
+        repRange: [10, 14],
         visualKey: 'chest_press',
         safetyCues: [
           'Set safety stops just below chest height before starting.',
@@ -235,12 +239,13 @@ export const EQUIPMENT_ARCHETYPES: EquipmentArchetype[] = [
         pattern: 'lower_squat',
         plane: 'squat',
         primaryMuscles: ['quads', 'glutes'],
-        repRange: [8, 12],
+        repRange: [10, 12],
+        repUnit: 'per leg',
         visualKey: 'lunge_split',
         safetyCues: [
           'Step your front foot slightly forward for a vertical shin angle.',
           'Lower straight down with torso upright and core braced.',
-          'Drive up evenly through your front heel.',
+          'Drive up evenly through your front heel; finish reps on each leg.',
         ],
       },
     ],
@@ -258,7 +263,8 @@ export const EQUIPMENT_ARCHETYPES: EquipmentArchetype[] = [
         pattern: 'lower_squat',
         plane: 'squat',
         primaryMuscles: ['quads', 'glutes'],
-        repRange: [6, 10],
+        repRange: [10, 12],
+        loadMode: 'stack',
         visualKey: 'squat',
         safetyCues: [
           'Set safety pins just below the bottom of your squat depth.',
@@ -272,7 +278,8 @@ export const EQUIPMENT_ARCHETYPES: EquipmentArchetype[] = [
         pattern: 'lower_hinge',
         plane: 'hinge',
         primaryMuscles: ['hamstrings', 'glutes'],
-        repRange: [8, 10],
+        repRange: [10, 12],
+        loadMode: 'stack',
         visualKey: 'hinge',
         safetyCues: [
           'Keep the bar lightly grazing your thighs with lats engaged.',
@@ -295,7 +302,7 @@ export const EQUIPMENT_ARCHETYPES: EquipmentArchetype[] = [
         pattern: 'upper_pull',
         plane: 'horizontal_pull',
         primaryMuscles: ['mid_back', 'biceps'],
-        repRange: [10, 14],
+        repRange: [12, 15],
         visualKey: 'seated_row',
         safetyCues: [
           'Keep your body in one straight plank line from ears to ankles.',
@@ -309,7 +316,7 @@ export const EQUIPMENT_ARCHETYPES: EquipmentArchetype[] = [
         pattern: 'upper_push',
         plane: 'horizontal_push',
         primaryMuscles: ['chest', 'triceps'],
-        repRange: [8, 12],
+        repRange: [10, 15],
         visualKey: 'chest_press',
         safetyCues: [
           'Face away from the anchor with straps slightly above your forearms.',
@@ -322,7 +329,7 @@ export const EQUIPMENT_ARCHETYPES: EquipmentArchetype[] = [
         block: 'core',
         pattern: 'core',
         primaryMuscles: ['core'],
-        repRange: [8, 12],
+        repRange: [10, 12],
         visualKey: 'core_plank',
         safetyCues: [
           'Tuck your tailbone slightly to protect your lower back.',
@@ -380,7 +387,7 @@ export const EQUIPMENT_ARCHETYPES: EquipmentArchetype[] = [
         block: 'strength',
         pattern: 'upper_isolation',
         primaryMuscles: ['biceps'],
-        repRange: [10, 14],
+        repRange: [12, 15],
         visualKey: 'arm_curl',
         safetyCues: [
           'Adjust seat so the backs of your upper arms rest flush on the pad.',

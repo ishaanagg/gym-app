@@ -6,7 +6,8 @@ import type { BackupProvider } from './backupProvider';
  * `drive.appdata` scope. The backup lives in the app's hidden appDataFolder: Kinetic can
  * only see its own file, never the rest of the user's Drive. No backend or client secret.
  *
- * Tokens are held in memory only (they expire after ~1 hour) and are never persisted.
+ * Active OAuth tokens (~1h TTL) are persisted in localStorage so restarting the PWA or
+ * updating to a new app version on Android/iOS keeps the session seamlessly connected.
  */
 
 const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
@@ -14,6 +15,13 @@ const FILE_NAME = 'kinetic-backup.json';
 const GIS_SRC = 'https://accounts.google.com/gsi/client';
 const DRIVE_FILES = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
+
+export const DRIVE_TOKEN_STORAGE_KEY = 'kinetic.gdrive.token.v1';
+
+interface StoredTokenSession {
+  accessToken: string;
+  expiresAt: number;
+}
 
 interface TokenResponse {
   access_token?: string;
@@ -74,6 +82,51 @@ export class GoogleDriveBackupProvider implements BackupProvider {
 
   constructor(clientId: string | undefined) {
     this.clientId = clientId?.trim() || undefined;
+    this.restoreTokenFromStorage();
+  }
+
+  private restoreTokenFromStorage(): void {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const raw = localStorage.getItem(DRIVE_TOKEN_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Partial<StoredTokenSession>;
+      if (
+        typeof parsed.accessToken === 'string' &&
+        typeof parsed.expiresAt === 'number' &&
+        Date.now() < parsed.expiresAt - 60_000
+      ) {
+        this.accessToken = parsed.accessToken;
+        this.expiresAt = parsed.expiresAt;
+      } else {
+        localStorage.removeItem(DRIVE_TOKEN_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage read errors in restricted browsing modes
+    }
+  }
+
+  private persistTokenToStorage(): void {
+    try {
+      if (typeof localStorage === 'undefined' || !this.accessToken) return;
+      const payload: StoredTokenSession = {
+        accessToken: this.accessToken,
+        expiresAt: this.expiresAt,
+      };
+      localStorage.setItem(DRIVE_TOKEN_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  private clearTokenFromStorage(): void {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(DRIVE_TOKEN_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore
+    }
   }
 
   isConfigured(): boolean {
@@ -81,7 +134,17 @@ export class GoogleDriveBackupProvider implements BackupProvider {
   }
 
   isConnected(): boolean {
+    if (!this.accessToken) {
+      this.restoreTokenFromStorage();
+    }
     return Boolean(this.accessToken) && Date.now() < this.expiresAt - 60_000;
+  }
+
+  /** Preloads Google Identity Services script in the background when online so token refresh is instant. */
+  warmClient(): void {
+    if (!this.isConfigured()) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    void loadGis().catch(() => {});
   }
 
   async connect(): Promise<void> {
@@ -102,6 +165,7 @@ export class GoogleDriveBackupProvider implements BackupProvider {
           }
           this.accessToken = resp.access_token;
           this.expiresAt = Date.now() + (resp.expires_in ?? 3600) * 1000;
+          this.persistTokenToStorage();
           p?.resolve();
         },
         error_callback: (err) => {
@@ -125,6 +189,7 @@ export class GoogleDriveBackupProvider implements BackupProvider {
     }
     this.accessToken = null;
     this.expiresAt = 0;
+    this.clearTokenFromStorage();
   }
 
   private async ensureToken(): Promise<string> {
@@ -140,7 +205,9 @@ export class GoogleDriveBackupProvider implements BackupProvider {
     });
     if (res.status === 401) {
       this.accessToken = null;
-      throw new Error('Google session expired. Tap Connect again.');
+      this.expiresAt = 0;
+      this.clearTokenFromStorage();
+      throw new Error('Google session expired. Tap Back Up Now or Connect again.');
     }
     if (!res.ok) {
       throw new Error(`Google Drive error (${res.status}).`);

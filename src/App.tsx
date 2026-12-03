@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Check,
@@ -84,6 +84,7 @@ export function App() {
   const [inProgressSession, setInProgressSession] = useState<WorkoutSession | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [showGymSwitcher, setShowGymSwitcher] = useState(false);
+  const pendingDriveSyncRef = useRef(false);
 
   const defaultGymId = settings.defaultGymId ?? DEFAULT_GYM_ID;
   const activeGymId = settings.activeGymId ?? defaultGymId;
@@ -126,6 +127,10 @@ export function App() {
         data.equipment,
         data.exercises
       );
+
+      if (data.settings.driveBackupEnabled) {
+        googleDriveBackup.warmClient();
+      }
 
       setGyms(data.gyms);
       setEquipment(data.equipment);
@@ -400,12 +405,17 @@ export function App() {
     setInProgressSession(null);
     setPlannedSession(finalized);
 
-    if (settings.driveBackupEnabled && googleDriveBackup.isConnected()) {
-      try {
-        const { savedAt } = await googleDriveBackup.backup(await storageRepo.exportAll());
-        await handleSaveSettings({ ...settings, lastCloudBackupAt: savedAt });
-      } catch {
-        // Ignore; manual backup remains available in Settings.
+    if (settings.driveBackupEnabled) {
+      if (googleDriveBackup.isConnected()) {
+        pendingDriveSyncRef.current = false;
+        try {
+          const { savedAt } = await googleDriveBackup.backup(await storageRepo.exportAll());
+          await handleSaveSettings({ ...settings, lastCloudBackupAt: savedAt });
+        } catch {
+          pendingDriveSyncRef.current = true;
+        }
+      } else {
+        pendingDriveSyncRef.current = true;
       }
     }
   };
@@ -592,6 +602,25 @@ export function App() {
   };
 
   const handleExitPlayer = () => {
+    if (
+      pendingDriveSyncRef.current &&
+      settings.driveBackupEnabled &&
+      googleDriveBackup.isConfigured() &&
+      (typeof navigator === 'undefined' || navigator.onLine !== false)
+    ) {
+      pendingDriveSyncRef.current = false;
+      void (async () => {
+        try {
+          if (!googleDriveBackup.isConnected()) {
+            await googleDriveBackup.connect();
+          }
+          const { savedAt } = await googleDriveBackup.backup(await storageRepo.exportAll());
+          await handleSaveSettings({ ...settings, lastCloudBackupAt: savedAt });
+        } catch {
+          // Manual backup remains available in Settings.
+        }
+      })();
+    }
     setIsPlaying(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     rebuildPlan(duration, targets, intensity);

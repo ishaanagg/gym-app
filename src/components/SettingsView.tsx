@@ -60,6 +60,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const driveConfigured = googleDriveBackup.isConfigured();
   const soundEnabled = settings.soundEnabled !== false;
+  const isDriveLinked = driveConnected || Boolean(settings.driveBackupEnabled);
 
   useEffect(() => {
     return () => {
@@ -121,6 +122,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const backupToDrive = () =>
     runDrive(async () => {
+      // Refresh token synchronously on user gesture BEFORE awaiting IndexedDB so mobile browsers never block GIS
+      if (!googleDriveBackup.isConnected()) {
+        await googleDriveBackup.connect();
+      }
       const data = await storageRepo.exportAll();
       const { savedAt } = await googleDriveBackup.backup(data);
       await onSaveSettings({
@@ -134,6 +139,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const restoreFromDrive = () =>
     runDrive(async () => {
+      if (!googleDriveBackup.isConnected()) {
+        await googleDriveBackup.connect();
+      }
       const data = await googleDriveBackup.restore();
       if (!data) {
         setDriveStatus({ kind: 'error', text: 'No Kinetic backup found in this Google account.' });
@@ -286,11 +294,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="card">
         <div className="card-header">
           <span className="section-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            {driveConnected ? <Cloud size={14} /> : <CloudOff size={14} />} Google Drive Backup
+            {isDriveLinked ? <Cloud size={14} /> : <CloudOff size={14} />} Google Drive Backup
           </span>
           {driveConfigured && (
-            <span className={`badge ${driveConnected ? 'badge-emerald' : 'badge-slate'}`}>
-              {driveConnected ? 'Connected' : settings.driveBackupEnabled ? 'Reconnect' : 'Off'}
+            <span className={`badge ${isDriveLinked ? 'badge-emerald' : 'badge-slate'}`}>
+              {isDriveLinked ? 'Connected' : 'Off'}
             </span>
           )}
         </div>
@@ -310,7 +318,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Last backup: <span className="mono">{formatTime(settings.lastCloudBackupAt)}</span>
             </div>
 
-            {!driveConnected ? (
+            {!isDriveLinked ? (
               <button type="button" className="btn btn-primary" onClick={connectDrive} disabled={driveBusy}>
                 <Cloud size={16} /> {driveBusy ? 'Connecting…' : 'Connect Google Drive'}
               </button>

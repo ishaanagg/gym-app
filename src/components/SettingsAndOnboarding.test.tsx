@@ -11,11 +11,13 @@ import { SettingsView } from './SettingsView';
 
 describe('SettingsView & OnboardingView Backup, Profile, and Cloud Sync Journeys', () => {
   beforeEach(async () => {
+    localStorage.clear();
     await storageRepo.clearAllForTests();
     googleDriveBackup.disconnect();
   });
 
   afterEach(() => {
+    localStorage.clear();
     vi.restoreAllMocks();
     googleDriveBackup.disconnect();
   });
@@ -209,7 +211,22 @@ describe('SettingsView & OnboardingView Backup, Profile, and Cloud Sync Journeys
 
     unmount();
 
-    // 7. Unconfigured build renders Share Backup guidance
+    // 7. Reopening PWA after restart / overnight token expiry keeps Drive linked ("Connected" + Back Up Now)
+    connected = false;
+    const { unmount: unmountRestart } = render(
+      <SettingsView
+        settings={{ ...currentSettings, driveBackupEnabled: true }}
+        onSaveSettings={onSaveSettings}
+        onDataRestored={onDataRestored}
+      />
+    );
+    expect(screen.getByText('Connected')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Connect Google Drive/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Back Up Now/i }));
+    expect(await screen.findByText(/Backed up to Google Drive\./i)).toBeInTheDocument();
+    unmountRestart();
+
+    // 8. Unconfigured build renders Share Backup guidance
     vi.spyOn(googleDriveBackup, 'isConfigured').mockReturnValue(false);
     render(
       <SettingsView

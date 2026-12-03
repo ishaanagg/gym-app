@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GymExportData } from '../types/gym';
-import { GoogleDriveBackupProvider } from './googleDrive';
+import { DRIVE_TOKEN_STORAGE_KEY, GoogleDriveBackupProvider } from './googleDrive';
 
 const sampleBackup: GymExportData = {
   version: 1,
@@ -16,6 +16,7 @@ describe('GoogleDriveBackupProvider', () => {
   const revokeSpy = vi.fn();
 
   beforeEach(() => {
+    localStorage.clear();
     revokeSpy.mockReset();
     window.google = {
       accounts: {
@@ -32,8 +33,30 @@ describe('GoogleDriveBackupProvider', () => {
   });
 
   afterEach(() => {
+    localStorage.clear();
     vi.restoreAllMocks();
     delete window.google;
+  });
+
+  it('persists OAuth token in localStorage across Android/iOS PWA restarts and cleans up on expiry or disconnect', async () => {
+    const firstBoot = new GoogleDriveBackupProvider('client-123.apps.googleusercontent.com');
+    await firstBoot.connect();
+    expect(firstBoot.isConnected()).toBe(true);
+    expect(localStorage.getItem(DRIVE_TOKEN_STORAGE_KEY)).toBeTruthy();
+
+    // Simulate closing the PWA and launching a brand-new app version / JS runtime
+    delete window.google;
+    const restartedApp = new GoogleDriveBackupProvider('client-123.apps.googleusercontent.com');
+    expect(restartedApp.isConnected()).toBe(true);
+
+    // Simulate expired token in localStorage -> auto-cleans and reports false cleanly
+    localStorage.setItem(
+      DRIVE_TOKEN_STORAGE_KEY,
+      JSON.stringify({ accessToken: 'old-token', expiresAt: Date.now() - 5_000 })
+    );
+    const nextDayApp = new GoogleDriveBackupProvider('client-123.apps.googleusercontent.com');
+    expect(nextDayApp.isConnected()).toBe(false);
+    expect(localStorage.getItem(DRIVE_TOKEN_STORAGE_KEY)).toBeNull();
   });
 
   it('reports unconfigured and refuses connect when clientId is blank', async () => {

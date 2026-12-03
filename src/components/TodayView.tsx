@@ -134,17 +134,17 @@ export const TodayView: React.FC<TodayViewProps> = ({
             minHeight: 42,
             padding: '8px 12px',
             background: activeGym.isTemporary
-              ? 'rgba(245, 158, 11, 0.1)'
-              : 'rgba(16, 185, 129, 0.08)',
+              ? 'var(--accent-amber-soft)'
+              : 'var(--bg-elevated)',
             borderColor: activeGym.isTemporary
-              ? 'rgba(245, 158, 11, 0.35)'
-              : 'rgba(16, 185, 129, 0.3)',
+              ? 'var(--accent-amber-border)'
+              : 'var(--border-strong)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
             <Luggage
               size={15}
-              color={activeGym.isTemporary ? '#fbbf24' : 'var(--accent-emerald-bright)'}
+              color={activeGym.isTemporary ? 'var(--accent-amber-text)' : 'var(--accent-emerald-bright)'}
               style={{ flexShrink: 0 }}
             />
             <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
@@ -169,9 +169,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
         <div
           className="card"
           style={{
-            borderColor: 'rgba(245, 158, 11, 0.36)',
+            borderColor: 'var(--accent-amber-border)',
             background:
-              'linear-gradient(180deg, rgba(245, 158, 11, 0.1) 0%, rgba(16, 22, 31, 0.95) 100%)',
+              'linear-gradient(180deg, rgba(255, 159, 10, 0.1) 0%, var(--bg-surface) 100%)',
           }}
         >
           <div className="card-header" style={{ marginBottom: 6 }}>

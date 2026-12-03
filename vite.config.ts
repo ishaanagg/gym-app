@@ -14,8 +14,8 @@ export default defineConfig({
         name: 'Kinetic — Building Gym Trainer',
         short_name: 'Kinetic',
         description: 'Time-boxed functional workouts tailored to your building gym.',
-        theme_color: '#080b10',
-        background_color: '#080b10',
+        theme_color: '#09090b',
+        background_color: '#09090b',
         display: 'standalone',
         orientation: 'portrait',
         icons: [

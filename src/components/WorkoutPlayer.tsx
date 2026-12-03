@@ -820,7 +820,11 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
         <div style={{ flexShrink: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
             <span className="badge badge-slate">{shortEquipmentName(currentEquipment?.name)}</span>
-            {implementHint && <span className="badge badge-emerald">{implementHint}</span>}
+            {implementHint && (
+              <span className="badge badge-slate" style={{ color: 'var(--text-primary)' }}>
+                {implementHint}
+              </span>
+            )}
             {currentStep.planned.isFirstTime && currentStep.blockType === 'strength' && (
               <span className="badge badge-amber">Start comfortable — we&apos;ll tune from here</span>
             )}

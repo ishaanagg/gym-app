@@ -832,7 +832,7 @@ export function App() {
                       padding: '12px 14px',
                       borderRadius: 'var(--radius-md)',
                       border: selected
-                        ? '1px solid rgba(16, 185, 129, 0.5)'
+                        ? '1px solid var(--accent-emerald-border)'
                         : '1px solid var(--border-hairline)',
                       background: selected ? 'var(--accent-emerald-soft)' : 'var(--bg-base)',
                       color: 'var(--text-primary)',

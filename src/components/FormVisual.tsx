@@ -13,15 +13,15 @@ interface VisualStepSpec {
   endSvg: React.ReactNode;
 }
 
-const SLATE_PROP = '#283548';
-const SLATE_PROP_LIGHT = '#3B4C63';
-const LIMB_BACK = '#475569';
-const LIMB_NEUTRAL = '#94A3B8';
-const TORSO_NEUTRAL = '#CBD5E1';
-const HEAD_STROKE = '#E2E8F0';
-const HEAD_FILL = '#0A0F16';
-const EMERALD = '#10B981';
-const AMBER = '#F59E0B';
+const SLATE_PROP = '#27272C';
+const SLATE_PROP_LIGHT = '#3F3F46';
+const LIMB_BACK = '#52525B';
+const LIMB_NEUTRAL = '#A1A1AA';
+const TORSO_NEUTRAL = '#D4D4D8';
+const HEAD_STROKE = '#F5F5F7';
+const HEAD_FILL = '#0D0D10';
+const EMERALD = '#30D158';
+const AMBER = '#FF9F0A';
 
 const Floor: React.FC<{ y?: number; x1?: number; x2?: number; y2?: number }> = ({
   y = 96,
@@ -241,7 +241,7 @@ function getVisualSpec(rawKey: VisualKey): VisualStepSpec {
               width="72"
               height="84"
               rx="6"
-              fill="rgba(148, 163, 184, 0.08)"
+              fill="rgba(255, 255, 255, 0.06)"
               stroke={SLATE_PROP}
               strokeWidth="1.5"
               strokeDasharray="3 3"
@@ -264,7 +264,7 @@ function getVisualSpec(rawKey: VisualKey): VisualStepSpec {
               width="72"
               height="84"
               rx="6"
-              fill="rgba(148, 163, 184, 0.08)"
+              fill="rgba(255, 255, 255, 0.06)"
               stroke={SLATE_PROP}
               strokeWidth="1.5"
               strokeDasharray="3 3"

@@ -180,7 +180,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
             </div>
 
             <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-              <WifiOff size={18} color="#fbbf24" style={{ flexShrink: 0, marginTop: 2 }} />
+              <WifiOff size={18} color="var(--accent-amber-text)" style={{ flexShrink: 0, marginTop: 2 }} />
               <div>
                 <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>Works 100% offline</div>
                 <div className="exercise-meta">
@@ -239,7 +239,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
               </button>
             )}
             {errorMsg && (
-              <p className="exercise-meta" style={{ color: '#fda4af', textAlign: 'center', margin: 0 }}>
+              <p className="exercise-meta" style={{ color: 'var(--accent-danger-text)', textAlign: 'center', margin: 0 }}>
                 {errorMsg}
               </p>
             )}
@@ -286,9 +286,9 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
           {errorMsg && (
             <div
               className="card"
-              style={{ borderColor: 'rgba(244, 63, 94, 0.35)', background: 'var(--accent-rose-soft)' }}
+              style={{ borderColor: 'var(--accent-rose-border)', background: 'var(--accent-rose-soft)' }}
             >
-              <p className="exercise-meta" style={{ color: '#fda4af', margin: 0 }}>
+              <p className="exercise-meta" style={{ color: 'var(--accent-danger-text)', margin: 0 }}>
                 {errorMsg}
               </p>
             </div>

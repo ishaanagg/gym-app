@@ -218,7 +218,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     s && (
       <p
         className="exercise-meta"
-        style={{ marginTop: 10, color: s.kind === 'ok' ? 'var(--accent-emerald-bright)' : '#fda4af' }}
+        style={{ marginTop: 10, color: s.kind === 'ok' ? 'var(--accent-emerald-bright)' : 'var(--accent-danger-text)' }}
         role="status"
       >
         {s.text}

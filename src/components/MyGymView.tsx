@@ -462,10 +462,10 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
             <button
               type="button"
               className="btn-ghost"
-              style={{ color: 'var(--accent-emerald-bright)' }}
+              style={{ color: 'var(--text-primary)' }}
               onClick={() => openNewGymSheet(true)}
             >
-              <Luggage size={14} /> + Hotel / Temp
+              <Luggage size={14} color="var(--accent-amber-text)" /> + Hotel / Temp
             </button>
             <button
               type="button"
@@ -497,10 +497,17 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
                 {isSelected && <Check size={13} />}
                 <span>{g.name}</span>
                 {isDef && (
-                  <span style={{ fontSize: '0.68rem', opacity: 0.85 }}>· Default</span>
+                  <span style={{ fontSize: '0.68rem', opacity: 0.78 }}>· Default</span>
                 )}
                 {g.isTemporary && (
-                  <span style={{ fontSize: '0.68rem', color: '#fbbf24' }}>· Temp</span>
+                  <span
+                    style={{
+                      fontSize: '0.68rem',
+                      color: isSelected ? '#8a4b00' : 'var(--accent-amber-text)',
+                    }}
+                  >
+                    · Temp
+                  </span>
                 )}
               </button>
             );
@@ -539,7 +546,7 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
               <button
                 type="button"
                 className="btn-ghost"
-                style={{ color: '#fda4af' }}
+                style={{ color: 'var(--accent-danger-text)' }}
                 onClick={() => void onDeleteGym(activeGym.id)}
               >
                 End Visit
@@ -572,14 +579,14 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
                 <button
                   type="button"
                   className="btn-ghost"
-                  style={{ color: '#fda4af' }}
+                  style={{ color: 'var(--accent-danger-text)' }}
                   onClick={() => setConfirmDeleteGym(true)}
                 >
                   <Trash2 size={14} /> Remove Gym
                 </button>
               ) : (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span className="exercise-meta" style={{ color: '#fda4af' }}>
+                  <span className="exercise-meta" style={{ color: 'var(--accent-danger-text)' }}>
                     Remove gym? (History kept)
                   </span>
                   <button
@@ -652,7 +659,7 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
                         {personalNote && (
                           <div
                             className="exercise-meta"
-                            style={{ color: 'var(--accent-emerald-bright)', marginTop: 2 }}
+                            style={{ color: 'var(--text-primary)', opacity: 0.86, marginTop: 2 }}
                           >
                             {personalNote}
                           </div>
@@ -779,7 +786,7 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
                         padding: '10px 12px',
                         borderRadius: 'var(--radius-md)',
                         border: active
-                          ? '1px solid rgba(16, 185, 129, 0.5)'
+                          ? '1px solid var(--accent-emerald-border)'
                           : '1px solid var(--border-hairline)',
                         background: active ? 'var(--accent-emerald-soft)' : 'var(--bg-base)',
                         color: 'var(--text-primary)',
@@ -1095,7 +1102,7 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
                 <button
                   type="button"
                   className="btn-ghost"
-                  style={{ color: 'var(--accent-emerald-bright)', minHeight: 34, padding: '4px 8px' }}
+                  style={{ color: 'var(--text-primary)', minHeight: 34, padding: '4px 8px' }}
                   onClick={() => {
                     const target = editing;
                     setEditing(null);
@@ -1116,7 +1123,7 @@ export const MyGymView: React.FC<MyGymViewProps> = ({
                 <button
                   type="button"
                   className="btn-ghost"
-                  style={{ alignSelf: 'center', color: 'var(--accent-rose)' }}
+                  style={{ alignSelf: 'center', color: 'var(--accent-danger-text)' }}
                   onClick={() => setConfirmDelete(true)}
                 >
                   <Trash2 size={14} /> Remove from My Gym

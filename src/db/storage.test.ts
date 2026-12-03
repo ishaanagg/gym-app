@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_EXERCISES } from '../data/defaultExercises';
 import { DEFAULT_EQUIPMENT, DEFAULT_GYM_ID } from '../data/defaultInventory';
 import type { Exercise, GymExportData, GymProfile, WorkoutSession } from '../types/gym';
-import { buildExerciseLogsFromSession, IndexedDBStorageRepository } from './storage';
+import {
+  buildExerciseLogsFromSession,
+  IndexedDBStorageRepository,
+  isClosingDatabaseError,
+} from './storage';
 
 describe('IndexedDBStorageRepository', () => {
   it('seeds default equipment and exercises on first load', async () => {
@@ -360,6 +364,70 @@ describe('IndexedDBStorageRepository', () => {
       isTemporaryGym: true,
       performedAt: '2026-12-02T07:22:00Z',
     });
+  });
+
+  it('auto-reconnects when iOS Safari closes the cached IDBDatabase handle during an OAuth popup or backgrounding', async () => {
+    expect(
+      isClosingDatabaseError(
+        new DOMException(
+          "Failed to execute 'transaction' on 'IDBDatabase': The database connection is closing.",
+          'InvalidStateError'
+        )
+      )
+    ).toBe(true);
+    expect(
+      isClosingDatabaseError(new Error('Connection to Indexed Database server lost.'))
+    ).toBe(true);
+    expect(isClosingDatabaseError(new Error('Unsupported backup file format.'))).toBe(false);
+
+    const repo = new IndexedDBStorageRepository('test-safari-closing-db');
+    await repo.initializeAndLoad();
+
+    // Simulate iOS WebKit closing the underlying IDBDatabase handle while cached in dbPromise
+    const internalRepo = repo as unknown as {
+      dbPromise: Promise<{ close: () => void; transaction: () => never }> | null;
+    };
+    const activeDb = await internalRepo.dbPromise!;
+    activeDb.close();
+
+    // Even if Safari hasn't fired onclose yet and throws InvalidStateError on the first transaction:
+    let threwOnce = false;
+    const staleProxy = new Proxy(activeDb, {
+      get(target, prop, receiver) {
+        if (prop === 'transaction' && !threwOnce) {
+          threwOnce = true;
+          return () => {
+            throw new DOMException(
+              "Failed to execute 'transaction' on 'IDBDatabase': The database connection is closing.",
+              'InvalidStateError'
+            );
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    internalRepo.dbPromise = Promise.resolve(staleProxy);
+
+    // saveSettings + exportAll must transparently reopen IndexedDB and succeed without throwing
+    await repo.saveSettings({
+      userName: 'John',
+      gymName: 'The Arden Gym',
+      onboardingCompleted: true,
+      driveBackupEnabled: true,
+    });
+
+    const exported = await repo.exportAll();
+    expect(threwOnce).toBe(true);
+    expect(exported.settings?.userName).toBe('John');
+    expect(exported.settings?.gymName).toBe('The Arden Gym');
+    expect(exported.settings?.onboardingCompleted).toBe(true);
+    expect(exported.settings?.driveBackupEnabled).toBe(true);
+
+    // Even if IndexedDB is completely blocked (e.g., strict Private Mode), initializeAndLoad returns a working fallback state
+    internalRepo.dbPromise = Promise.reject(new Error('IndexedDB disabled'));
+    const fallback = await repo.initializeAndLoad();
+    expect(fallback.equipment.length).toBeGreaterThan(0);
+    expect(fallback.gyms).toHaveLength(1);
   });
 });
 

@@ -52,15 +52,6 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
       triggerHaptic(12);
       // Run connect() immediately on user tap so mobile browsers never block the OAuth popup
       await googleDriveBackup.connect();
-
-      const next = resolvedSettings({ driveBackupEnabled: true });
-      await storageRepo.saveSettings(next);
-      const payload = await storageRepo.exportAll();
-      const { savedAt } = await googleDriveBackup.backup({
-        ...payload,
-        settings: next,
-      });
-      await onComplete({ ...next, lastCloudBackupAt: savedAt });
     } catch (err) {
       setErrorMsg(
         err instanceof Error
@@ -68,12 +59,41 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
           : 'Could not connect Google Drive right now. You can set it up later in Settings.'
       );
       setBusy(false);
+      return;
+    }
+
+    const next = resolvedSettings({ driveBackupEnabled: true });
+    let savedAt: string | undefined;
+    try {
+      await storageRepo.saveSettings(next);
+      const payload = await storageRepo.exportAll();
+      const res = await googleDriveBackup.backup({
+        ...payload,
+        settings: next,
+      });
+      savedAt = res.savedAt;
+    } catch {
+      // OAuth succeeded; even if Safari storage or initial upload had a transient hiccup,
+      // proceed into the app with Drive enabled so the next sync picks up seamlessly.
+    }
+
+    try {
+      await onComplete(savedAt ? { ...next, lastCloudBackupAt: savedAt } : next);
+    } catch {
+      // In-memory state already advanced in App
+    } finally {
+      setBusy(false);
     }
   };
 
   const handleSkipDrive = async () => {
     triggerHaptic(8);
-    await onComplete(resolvedSettings());
+    setErrorMsg(null);
+    try {
+      await onComplete(resolvedSettings());
+    } catch {
+      // In-memory state already advanced in App
+    }
   };
 
   const handleRestoreExisting = async () => {

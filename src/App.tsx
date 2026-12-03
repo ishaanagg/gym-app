@@ -423,12 +423,18 @@ export function App() {
   const handleSaveSettings = async (next: AppSettings) => {
     const resolvedGymId = next.activeGymId ?? settings.activeGymId ?? defaultGymId;
     const currentGym = gyms.find((g) => g.id === resolvedGymId);
+    let renamedGym: GymProfile | null = null;
     if (currentGym && next.gymName && next.gymName !== currentGym.name) {
-      const renamed: GymProfile = { ...currentGym, name: next.gymName };
-      await storageRepo.saveGym(renamed);
-      setGyms((prev) => prev.map((g) => (g.id === renamed.id ? renamed : g)));
+      renamedGym = { ...currentGym, name: next.gymName };
+      setGyms((prev) => prev.map((g) => (g.id === renamedGym!.id ? renamedGym! : g)));
+      if (resolvedGymId === activeGym.id) {
+        rebuildPlan(duration, targets, intensity, equipment, exercises, renamedGym);
+      }
     }
     setSettings(next);
+    if (renamedGym) {
+      await storageRepo.saveGym(renamedGym);
+    }
     await storageRepo.saveSettings(next);
   };
 

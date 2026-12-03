@@ -315,5 +315,28 @@ describe('SettingsView & OnboardingView Backup, Profile, and Cloud Sync Journeys
         })
       );
     });
+
+    // 4. Even if storage or upload throws after OAuth succeeds (or when tapping Set Up Later), user is never trapped on Step 2
+    onComplete.mockClear();
+    vi.spyOn(storageRepo, 'saveSettings').mockRejectedValueOnce(
+      new DOMException(
+        "Failed to execute 'transaction' on 'IDBDatabase': The database connection is closing.",
+        'InvalidStateError'
+      )
+    );
+    await user.click(screen.getByRole('button', { name: /Turn On Google Drive Backup/i }));
+    await waitFor(() => {
+      expect(onComplete).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userName: 'John',
+          onboardingCompleted: true,
+          driveBackupEnabled: true,
+        })
+      );
+    });
+
+    onComplete.mockRejectedValueOnce(new Error('Simulated Safari Private Mode storage block'));
+    await user.click(screen.getByRole('button', { name: /Set Up Later in Settings/i }));
+    expect(onComplete).toHaveBeenCalledTimes(2);
   });
 });

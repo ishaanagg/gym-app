@@ -157,6 +157,22 @@ const LEGACY_REMOVED_EXERCISE_IDS = new Set([
   'ex-cable-pallof',
 ]);
 
+const SETTINGS_STORAGE_FALLBACK_KEY = 'kinetic.settings.v1';
+
+/**
+ * Detects iOS Safari / WebKit & Chromium errors thrown when an idle IDBDatabase handle
+ * was closed while the tab/PWA was backgrounded (e.g., during Google OAuth or phone lock).
+ */
+export function isClosingDatabaseError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const name = 'name' in err && typeof err.name === 'string' ? err.name : '';
+  const message = 'message' in err && typeof err.message === 'string' ? err.message : '';
+  if (name === 'InvalidStateError') return true;
+  return /database connection is clos(ing|ed)|connection to indexed database server lost|backing store/i.test(
+    message
+  );
+}
+
 export class IndexedDBStorageRepository implements StorageRepository {
   private dbPromise: Promise<IDBPDatabase<GymDB>> | null = null;
   private readonly dbName: string;
@@ -165,28 +181,71 @@ export class IndexedDBStorageRepository implements StorageRepository {
     this.dbName = dbName;
   }
 
+  private readSettingsFallback(): Partial<AppSettings> {
+    if (this.dbName !== DB_NAME || typeof localStorage === 'undefined') return {};
+    try {
+      const raw = localStorage.getItem(SETTINGS_STORAGE_FALLBACK_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw) as Partial<AppSettings>;
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private writeSettingsFallback(settings: AppSettings): void {
+    if (this.dbName !== DB_NAME || typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_FALLBACK_KEY, JSON.stringify(settings));
+    } catch {
+      // Ignore storage quota / private mode restrictions
+    }
+  }
+
+  private clearSettingsFallback(): void {
+    if (this.dbName !== DB_NAME || typeof localStorage === 'undefined') return;
+    try {
+      localStorage.removeItem(SETTINGS_STORAGE_FALLBACK_KEY);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+
+  private resetConnection(db?: IDBPDatabase<GymDB> | null): void {
+    this.dbPromise = null;
+    if (db) {
+      try {
+        db.close();
+      } catch {
+        // Ignore errors when closing an already-closing handle
+      }
+    }
+  }
+
   /** Clears all stores atomically so UI integration tests start from a fresh slate without deleteDatabase blocks. */
   async clearAllForTests(): Promise<void> {
-    const db = await this.getDB();
-    const tx = db.transaction(
-      ['gyms', 'equipment', 'exercises', 'sessions', 'progress', 'exerciseLogs', 'meta'],
-      'readwrite'
-    );
-    await Promise.all([
-      tx.objectStore('gyms').clear(),
-      tx.objectStore('equipment').clear(),
-      tx.objectStore('exercises').clear(),
-      tx.objectStore('sessions').clear(),
-      tx.objectStore('progress').clear(),
-      tx.objectStore('exerciseLogs').clear(),
-      tx.objectStore('meta').clear(),
-    ]);
-    await tx.done;
+    this.clearSettingsFallback();
+    await this.withDB(async (db) => {
+      const tx = db.transaction(
+        ['gyms', 'equipment', 'exercises', 'sessions', 'progress', 'exerciseLogs', 'meta'],
+        'readwrite'
+      );
+      await Promise.all([
+        tx.objectStore('gyms').clear(),
+        tx.objectStore('equipment').clear(),
+        tx.objectStore('exercises').clear(),
+        tx.objectStore('sessions').clear(),
+        tx.objectStore('progress').clear(),
+        tx.objectStore('exerciseLogs').clear(),
+        tx.objectStore('meta').clear(),
+      ]);
+      await tx.done;
+    });
   }
 
   private getDB(): Promise<IDBPDatabase<GymDB>> {
     if (!this.dbPromise) {
-      this.dbPromise = openDB<GymDB>(this.dbName, DB_VERSION, {
+      const pending = openDB<GymDB>(this.dbName, DB_VERSION, {
         upgrade(db) {
           if (!db.objectStoreNames.contains('gyms')) {
             db.createObjectStore('gyms', { keyPath: 'id' });
@@ -210,14 +269,103 @@ export class IndexedDBStorageRepository implements StorageRepository {
             db.createObjectStore('meta', { keyPath: 'key' });
           }
         },
-      });
+        blocking: (_currentVersion, _blockedVersion, event) => {
+          const target = event.target as IDBDatabase | null;
+          target?.close();
+          if (this.dbPromise === pending) {
+            this.dbPromise = null;
+          }
+        },
+        terminated: () => {
+          if (this.dbPromise === pending) {
+            this.dbPromise = null;
+          }
+        },
+      })
+        .then((db) => {
+          db.addEventListener('close', () => {
+            if (this.dbPromise === pending) {
+              this.dbPromise = null;
+            }
+          });
+          return db;
+        })
+        .catch((err) => {
+          if (this.dbPromise === pending) {
+            this.dbPromise = null;
+          }
+          throw err;
+        });
+
+      this.dbPromise = pending;
     }
     return this.dbPromise;
   }
 
-  async initializeAndLoad(): Promise<LoadedGymState> {
-    const db = await this.getDB();
+  /**
+   * Executes an IndexedDB operation and transparently re-opens the database if iOS Safari / WebKit
+   * closed the underlying connection while the page was backgrounded (e.g. OAuth popup or screen lock).
+   */
+  private async withDB<T>(op: (db: IDBPDatabase<GymDB>) => Promise<T>): Promise<T> {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let db: IDBPDatabase<GymDB> | null = null;
+      try {
+        db = await this.getDB();
+        return await op(db);
+      } catch (err) {
+        lastErr = err;
+        if (!isClosingDatabaseError(err) || attempt === 2) {
+          throw err;
+        }
+        this.resetConnection(db);
+        await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
+      }
+    }
+    throw lastErr;
+  }
 
+  private buildInMemoryFallbackState(): LoadedGymState {
+    const rawSettings: AppSettings = {
+      ...DEFAULT_SETTINGS,
+      ...this.readSettingsFallback(),
+    };
+    const defaultGym: GymProfile = {
+      id: DEFAULT_GYM_ID,
+      name: rawSettings.gymName || 'My Building Gym',
+      isTemporary: false,
+      createdAt: new Date().toISOString(),
+    };
+    return {
+      gyms: [defaultGym],
+      equipment: DEFAULT_EQUIPMENT.map((item) => ({
+        ...item,
+        gymId: item.gymId ?? DEFAULT_GYM_ID,
+        weightUnit: item.weightUnit ?? 'lbs',
+      })),
+      exercises: DEFAULT_EXERCISES,
+      sessions: [],
+      progress: {},
+      exerciseLogs: [],
+      activeSession: null,
+      settings: {
+        ...rawSettings,
+        defaultGymId: DEFAULT_GYM_ID,
+        activeGymId: DEFAULT_GYM_ID,
+        gymName: defaultGym.name,
+      },
+    };
+  }
+
+  async initializeAndLoad(): Promise<LoadedGymState> {
+    try {
+      return await this.withDB((db) => this.loadFromDatabase(db));
+    } catch {
+      return this.buildInMemoryFallbackState();
+    }
+  }
+
+  private async loadFromDatabase(db: IDBPDatabase<GymDB>): Promise<LoadedGymState> {
     let equipment = await db.getAll('equipment');
     const seeded = Boolean((await db.get('meta', EQUIPMENT_SEEDED_KEY))?.value);
     const catalogVersion = Number((await db.get('meta', CATALOG_VERSION_KEY))?.value ?? 0);
@@ -290,6 +438,7 @@ export class IndexedDBStorageRepository implements StorageRepository {
     const settingsMeta = await db.get('meta', SETTINGS_KEY);
     const rawSettings: AppSettings = {
       ...DEFAULT_SETTINGS,
+      ...this.readSettingsFallback(),
       ...((settingsMeta?.value as Partial<AppSettings> | undefined) ?? {}),
     };
 
@@ -384,92 +533,93 @@ export class IndexedDBStorageRepository implements StorageRepository {
   }
 
   async saveGym(gym: GymProfile): Promise<void> {
-    const db = await this.getDB();
-    await db.put('gyms', gym);
+    await this.withDB((db) => db.put('gyms', gym));
   }
 
   async deleteGym(gymId: string): Promise<void> {
-    const db = await this.getDB();
-    const defaultExIds = new Set(DEFAULT_EXERCISES.map((e) => e.id));
-    const gymEquipment = (await db.getAll('equipment')).filter((eq) => eq.gymId === gymId);
-    const gymEquipmentIds = new Set(gymEquipment.map((eq) => eq.id));
-    const linkedExercises = (await db.getAll('exercises')).filter(
-      (ex) => (ex.gymId === gymId || gymEquipmentIds.has(ex.equipmentId)) && !defaultExIds.has(ex.id)
-    );
+    await this.withDB(async (db) => {
+      const defaultExIds = new Set(DEFAULT_EXERCISES.map((e) => e.id));
+      const gymEquipment = (await db.getAll('equipment')).filter((eq) => eq.gymId === gymId);
+      const gymEquipmentIds = new Set(gymEquipment.map((eq) => eq.id));
+      const linkedExercises = (await db.getAll('exercises')).filter(
+        (ex) => (ex.gymId === gymId || gymEquipmentIds.has(ex.equipmentId)) && !defaultExIds.has(ex.id)
+      );
 
-    const tx = db.transaction(['gyms', 'equipment', 'exercises'], 'readwrite');
-    await tx.objectStore('gyms').delete(gymId);
-    for (const eq of gymEquipment) {
-      await tx.objectStore('equipment').delete(eq.id);
-    }
-    for (const ex of linkedExercises) {
-      await tx.objectStore('exercises').delete(ex.id);
-    }
-    await tx.done;
+      const tx = db.transaction(['gyms', 'equipment', 'exercises'], 'readwrite');
+      await tx.objectStore('gyms').delete(gymId);
+      for (const eq of gymEquipment) {
+        await tx.objectStore('equipment').delete(eq.id);
+      }
+      for (const ex of linkedExercises) {
+        await tx.objectStore('exercises').delete(ex.id);
+      }
+      await tx.done;
+    });
   }
 
   async saveEquipment(item: Equipment): Promise<void> {
-    const db = await this.getDB();
-    await db.put('equipment', item);
+    await this.withDB((db) => db.put('equipment', item));
   }
 
   async deleteEquipment(id: string): Promise<void> {
-    const db = await this.getDB();
-    const defaultIds = new Set(DEFAULT_EXERCISES.map((e) => e.id));
-    const linkedCustom = (await db.getAll('exercises')).filter(
-      (ex) => ex.equipmentId === id && !defaultIds.has(ex.id)
-    );
-    const tx = db.transaction(['equipment', 'exercises'], 'readwrite');
-    await tx.objectStore('equipment').delete(id);
-    for (const ex of linkedCustom) await tx.objectStore('exercises').delete(ex.id);
-    await tx.done;
+    await this.withDB(async (db) => {
+      const defaultIds = new Set(DEFAULT_EXERCISES.map((e) => e.id));
+      const linkedCustom = (await db.getAll('exercises')).filter(
+        (ex) => ex.equipmentId === id && !defaultIds.has(ex.id)
+      );
+      const tx = db.transaction(['equipment', 'exercises'], 'readwrite');
+      await tx.objectStore('equipment').delete(id);
+      for (const ex of linkedCustom) await tx.objectStore('exercises').delete(ex.id);
+      await tx.done;
+    });
   }
 
   async saveSettings(settings: AppSettings): Promise<void> {
-    const db = await this.getDB();
-    const tx = db.transaction(['gyms', 'meta'], 'readwrite');
-    const targetGymId = settings.activeGymId || settings.defaultGymId || DEFAULT_GYM_ID;
-    const trimmedName = settings.gymName?.trim();
-    if (trimmedName) {
-      const existingGym = await tx.objectStore('gyms').get(targetGymId);
-      if (existingGym && existingGym.name !== trimmedName) {
-        await tx.objectStore('gyms').put({ ...existingGym, name: trimmedName });
+    this.writeSettingsFallback(settings);
+    await this.withDB(async (db) => {
+      const tx = db.transaction(['gyms', 'meta'], 'readwrite');
+      const targetGymId = settings.activeGymId || settings.defaultGymId || DEFAULT_GYM_ID;
+      const trimmedName = settings.gymName?.trim();
+      if (trimmedName) {
+        const existingGym = await tx.objectStore('gyms').get(targetGymId);
+        if (existingGym && existingGym.name !== trimmedName) {
+          await tx.objectStore('gyms').put({ ...existingGym, name: trimmedName });
+        }
       }
-    }
-    await tx.objectStore('meta').put({ key: SETTINGS_KEY, value: settings });
-    await tx.done;
+      await tx.objectStore('meta').put({ key: SETTINGS_KEY, value: settings });
+      await tx.done;
+    });
   }
 
   async saveExercise(exercise: Exercise): Promise<void> {
-    const db = await this.getDB();
-    await db.put('exercises', exercise);
+    await this.withDB((db) => db.put('exercises', exercise));
   }
 
   async saveWorkoutSession(session: WorkoutSession): Promise<void> {
-    const db = await this.getDB();
-    await db.put('sessions', session);
+    await this.withDB((db) => db.put('sessions', session));
   }
 
   async saveExerciseProgress(entry: ExerciseProgress): Promise<void> {
-    const db = await this.getDB();
-    await db.put('progress', entry);
+    await this.withDB((db) => db.put('progress', entry));
   }
 
   async saveExerciseLogs(entries: ExerciseLogEntry[]): Promise<void> {
     if (entries.length === 0) return;
-    const db = await this.getDB();
-    const tx = db.transaction('exerciseLogs', 'readwrite');
-    await Promise.all(entries.map((entry) => tx.store.put(entry)));
-    await tx.done;
+    await this.withDB(async (db) => {
+      const tx = db.transaction('exerciseLogs', 'readwrite');
+      await Promise.all(entries.map((entry) => tx.store.put(entry)));
+      await tx.done;
+    });
   }
 
   async saveActiveSession(session: WorkoutSession | null): Promise<void> {
-    const db = await this.getDB();
-    if (session === null) {
-      await db.delete('meta', ACTIVE_SESSION_KEY);
-    } else {
-      await db.put('meta', { key: ACTIVE_SESSION_KEY, value: session });
-    }
+    await this.withDB(async (db) => {
+      if (session === null) {
+        await db.delete('meta', ACTIVE_SESSION_KEY);
+      } else {
+        await db.put('meta', { key: ACTIVE_SESSION_KEY, value: session });
+      }
+    });
   }
 
   async exportAll(): Promise<GymExportData> {
@@ -492,53 +642,55 @@ export class IndexedDBStorageRepository implements StorageRepository {
     if (!data || data.version !== 1) {
       throw new Error('Unsupported backup file format.');
     }
-    const db = await this.getDB();
-    const tx = db.transaction(
-      ['gyms', 'equipment', 'exercises', 'sessions', 'progress', 'exerciseLogs', 'meta'],
-      'readwrite'
-    );
-    await Promise.all([
-      tx.objectStore('gyms').clear(),
-      tx.objectStore('equipment').clear(),
-      tx.objectStore('exercises').clear(),
-      tx.objectStore('sessions').clear(),
-      tx.objectStore('progress').clear(),
-      tx.objectStore('exerciseLogs').clear(),
-      tx.objectStore('meta').clear(),
-    ]);
-
     const importedSettings: AppSettings = {
       ...DEFAULT_SETTINGS,
       ...(data.settings ?? {}),
       onboardingCompleted: true,
     };
+    this.writeSettingsFallback(importedSettings);
 
-    const importedGyms: GymProfile[] =
-      data.gyms && data.gyms.length > 0
-        ? data.gyms
-        : [
-            {
-              id: DEFAULT_GYM_ID,
-              name: importedSettings.gymName || 'My Building Gym',
-              isTemporary: false,
-              createdAt: data.exportedAt || new Date().toISOString(),
-            },
-          ];
+    await this.withDB(async (db) => {
+      const tx = db.transaction(
+        ['gyms', 'equipment', 'exercises', 'sessions', 'progress', 'exerciseLogs', 'meta'],
+        'readwrite'
+      );
+      await Promise.all([
+        tx.objectStore('gyms').clear(),
+        tx.objectStore('equipment').clear(),
+        tx.objectStore('exercises').clear(),
+        tx.objectStore('sessions').clear(),
+        tx.objectStore('progress').clear(),
+        tx.objectStore('exerciseLogs').clear(),
+        tx.objectStore('meta').clear(),
+      ]);
 
-    for (const g of importedGyms) await tx.objectStore('gyms').put(g);
-    for (const item of data.equipment ?? []) await tx.objectStore('equipment').put(item);
-    for (const ex of data.exercises ?? []) await tx.objectStore('exercises').put(ex);
-    for (const s of data.sessions ?? []) await tx.objectStore('sessions').put(s);
-    for (const p of data.progress ?? []) await tx.objectStore('progress').put(p);
-    for (const log of data.exerciseLogs ?? []) await tx.objectStore('exerciseLogs').put(log);
+      const importedGyms: GymProfile[] =
+        data.gyms && data.gyms.length > 0
+          ? data.gyms
+          : [
+              {
+                id: DEFAULT_GYM_ID,
+                name: importedSettings.gymName || 'My Building Gym',
+                isTemporary: false,
+                createdAt: data.exportedAt || new Date().toISOString(),
+              },
+            ];
 
-    await tx.objectStore('meta').put({ key: EQUIPMENT_SEEDED_KEY, value: true });
-    await tx.objectStore('meta').put({ key: CATALOG_VERSION_KEY, value: CURRENT_CATALOG_VERSION });
-    await tx.objectStore('meta').put({
-      key: SETTINGS_KEY,
-      value: importedSettings,
+      for (const g of importedGyms) await tx.objectStore('gyms').put(g);
+      for (const item of data.equipment ?? []) await tx.objectStore('equipment').put(item);
+      for (const ex of data.exercises ?? []) await tx.objectStore('exercises').put(ex);
+      for (const s of data.sessions ?? []) await tx.objectStore('sessions').put(s);
+      for (const p of data.progress ?? []) await tx.objectStore('progress').put(p);
+      for (const log of data.exerciseLogs ?? []) await tx.objectStore('exerciseLogs').put(log);
+
+      await tx.objectStore('meta').put({ key: EQUIPMENT_SEEDED_KEY, value: true });
+      await tx.objectStore('meta').put({ key: CATALOG_VERSION_KEY, value: CURRENT_CATALOG_VERSION });
+      await tx.objectStore('meta').put({
+        key: SETTINGS_KEY,
+        value: importedSettings,
+      });
+      await tx.done;
     });
-    await tx.done;
   }
 }
 
